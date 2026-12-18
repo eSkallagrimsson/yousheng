@@ -1,4 +1,8 @@
 plugins { id 'com.android.application' }
+
+def vcode = project.hasProperty('youshengVersionCode') ? project.property('youshengVersionCode').toString().toInteger() : 3
+def vname = project.hasProperty('youshengVersionName') ? project.property('youshengVersionName').toString() : '1.1.1'
+
 android {
     namespace 'com.yousheng.app'
     compileSdk 34
@@ -7,8 +11,8 @@ android {
         applicationId "com.yousheng.app"
         minSdk 24
         targetSdk 34
-        versionCode 3
-        versionName "1.1.1"
+        versionCode vcode
+        versionName vname
         def updateUrl = (project.findProperty('youshengUpdateUrl') ?: '').toString()
         buildConfigField "String", "UPDATE_MANIFEST_URL", "\"${updateUrl.replace('\\', '\\\\').replace('\"', '\\\"')}\""
     }

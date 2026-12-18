@@ -76,10 +76,12 @@ public class UpdateManager {
     public static void autoCheck(Activity act) {
         if (act == null) return;
         SharedPreferences sp = act.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
         long last = sp.getLong("last_update_check", 0);
-        if (System.currentTimeMillis() - last < 12L * 3600L * 1000L) return;
+        long lastAttempt = sp.getLong("last_update_attempt", 0);
+        if (now - last < 12L * 3600L * 1000L || now - lastAttempt < 10L * 60L * 1000L) return;
         if (url(act).isEmpty()) return;
-        sp.edit().putLong("last_update_check", System.currentTimeMillis()).apply();
+        sp.edit().putLong("last_update_attempt", now).apply();
         checkInternal(act, true);
     }
 
@@ -161,17 +163,24 @@ public class UpdateManager {
             return;
         }
         if (!silent) Toast.makeText(act, "正在检查更新…", Toast.LENGTH_SHORT).show();
-        act.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
-                .putLong("last_update_check", System.currentTimeMillis()).apply();
         new Thread(() -> {
             JSONObject info = null;
             String err = null;
-            try {
-                Map<String, String> h = new HashMap<>();
-                h.put("Cache-Control", "no-cache");
-                info = new JSONObject(Http.getText(u, h, Http.SHORT));
-            } catch (Exception ex) {
-                err = ex.getClass().getSimpleName() + " " + ex.getMessage();
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            java.util.List<String> manifestUrls = new ArrayList<>();
+            manifestUrls.add(u);
+            if (u.contains("github.com/eSkallagrimsson/yousheng/")) {
+                manifestUrls.add("https://gh-proxy.com/" + u);
+                manifestUrls.add("https://cdn.jsdelivr.net/gh/eSkallagrimsson/yousheng@main/version.json");
+            }
+            for (String manifestUrl : manifestUrls) {
+                try {
+                    info = new JSONObject(Http.getText(manifestUrl, headers, Http.CLIENT));
+                    if (info != null) break;
+                } catch (Exception ex) {
+                    err = ex.getClass().getSimpleName() + " " + ex.getMessage();
+                }
             }
             final JSONObject fInfo = info;
             final String fErr = err;
@@ -181,6 +190,8 @@ public class UpdateManager {
                     if (!silent) Toast.makeText(act, "检查失败：" + fErr, Toast.LENGTH_LONG).show();
                     return;
                 }
+                act.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                        .putLong("last_update_check", System.currentTimeMillis()).apply();
                 int remote = fInfo.optInt("versionCode", 0);
                 int cur = versionCode(act);
                 if (remote <= cur) {
@@ -208,13 +219,21 @@ public class UpdateManager {
                     if (!silent) Toast.makeText(act, "安装包地址必须使用 HTTPS", Toast.LENGTH_LONG).show();
                     return;
                 }
+                String apkMirror = fInfo.optString("apkUrlMirror", "").trim();
+                if (!apkMirror.isEmpty()) {
+                    if (!apkMirror.startsWith("http")) {
+                        try { apkMirror = new URL(new URL(u), apkMirror).toString(); } catch (Exception ignored) {}
+                    }
+                    if (!isHttps(apkMirror)) apkMirror = "";
+                }
                 final String fApk = apk;
+                final String fApkMirror = apkMirror;
                 new AlertDialog.Builder(act)
                         .setTitle("发现新版本 v" + name)
                         .setMessage((log.isEmpty() ? "有新版本可用" : log)
                                 + "\n\n当前版本 v" + versionName(act)
                                 + "\n下载后会校验 SHA-256 与签名证书")
-                        .setPositiveButton("立即更新", (d, w) -> download(act, fApk, name, sha, remote))
+                        .setPositiveButton("立即更新", (d, w) -> download(act, fApk, fApkMirror, name, sha, remote))
                         .setNeutralButton("跳过此版本", (d, w) -> {
                             sp.edit().putInt("update_skip_version", remote).apply();
                             Toast.makeText(act, "已跳过该版本，可在设置中手动检查更新", Toast.LENGTH_SHORT).show();
@@ -225,9 +244,9 @@ public class UpdateManager {
         }).start();
     }
 
-    /** 下载 APK（支持缓存复用、断点续传与自动重试），完成后校验并拉起安装。 */
-    private static void download(final Activity act, final String apkUrl, final String versionName,
-                                 final String expectedSha, final int expectedVersion) {
+    /** 下载 APK（支持缓存复用、断点续传、镜像回退与自动重试），完成后校验并拉起安装。 */
+    private static void download(final Activity act, final String apkUrl, final String apkMirror,
+                                 final String versionName, final String expectedSha, final int expectedVersion) {
         final Handler ui = new Handler(Looper.getMainLooper());
         final LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -255,7 +274,6 @@ public class UpdateManager {
             String err = null;
             boolean ok = false;
             try {
-                // 已下载且校验通过：直接安装，省去重复下载
                 if (apk.exists() && apk.length() > 100000
                         && expectedSha.equalsIgnoreCase(sha256(apk))
                         && verifyApk(act, apk, expectedVersion)) {
@@ -266,51 +284,61 @@ public class UpdateManager {
                     });
                     return;
                 }
+                java.util.List<String> sources = new ArrayList<>();
+                sources.add(apkUrl);
+                if (apkMirror != null && !apkMirror.isEmpty() && !sources.contains(apkMirror)) sources.add(apkMirror);
+                if (apkUrl.contains("github.com/")) {
+                    String proxied = "https://gh-proxy.com/" + apkUrl;
+                    if (!sources.contains(proxied)) sources.add(proxied);
+                }
                 boolean downloaded = false;
-                for (int attempt = 0; attempt < 3 && !downloaded; attempt++) {
-                    final long existing = apk.exists() ? apk.length() : 0;
-                    try {
-                        Request.Builder rb = Http.req(apkUrl);
-                        if (existing > 0) rb.header("Range", "bytes=" + existing + "-");
-                        try (Response r = Http.CLIENT.newCall(rb.build()).execute()) {
-                            int code = r.code();
-                            if (code == 416 && existing > 0) {
-                                downloaded = apk.length() > 100000;
-                                break;
-                            }
-                            if (!r.isSuccessful()) throw new java.io.IOException("HTTP " + code);
-                            ResponseBody body = r.body();
-                            if (body == null) throw new java.io.IOException("空响应");
-                            long remaining = body.contentLength();
-                            boolean resumed = code == 206 && existing > 0;
-                            long base = resumed ? existing : 0;
-                            long total = remaining > 0 ? base + remaining : 0;
-                            if (total <= 0) ui.post(() -> bar.setIndeterminate(true));
-                            try (InputStream in = body.byteStream();
-                                 FileOutputStream out = new FileOutputStream(apk, resumed)) {
-                                byte[] buf = new byte[65536];
-                                long done = base, lastPost = 0;
-                                int n;
-                                while ((n = in.read(buf)) > 0) {
-                                    out.write(buf, 0, n);
-                                    done += n;
-                                    if (total > 0 && (done - lastPost > total / 50 || done >= total)) {
-                                        lastPost = done;
-                                        final int pct = (int) Math.min(100, done * 100 / total);
-                                        ui.post(() -> {
-                                            if (bar.isIndeterminate()) bar.setIndeterminate(false);
-                                            bar.setProgress(pct);
-                                            label.setText("正在下载 v" + versionName + " … " + pct + "%");
-                                        });
+                for (String src : sources) {
+                    if (downloaded) break;
+                    for (int attempt = 0; attempt < 2 && !downloaded; attempt++) {
+                        final long existing = apk.exists() ? apk.length() : 0;
+                        try {
+                            Request.Builder rb = Http.req(src);
+                            if (existing > 0) rb.header("Range", "bytes=" + existing + "-");
+                            try (Response r = Http.CLIENT.newCall(rb.build()).execute()) {
+                                int code = r.code();
+                                if (code == 416 && existing > 0) {
+                                    downloaded = apk.length() > 100000;
+                                    break;
+                                }
+                                if (!r.isSuccessful()) throw new java.io.IOException("HTTP " + code);
+                                ResponseBody body = r.body();
+                                if (body == null) throw new java.io.IOException("空响应");
+                                long remaining = body.contentLength();
+                                boolean resumed = code == 206 && existing > 0;
+                                long base = resumed ? existing : 0;
+                                long total = remaining > 0 ? base + remaining : 0;
+                                if (total <= 0) ui.post(() -> bar.setIndeterminate(true));
+                                try (InputStream in = body.byteStream();
+                                     FileOutputStream out = new FileOutputStream(apk, resumed)) {
+                                    byte[] buf = new byte[65536];
+                                    long done = base, lastPost = 0;
+                                    int n;
+                                    while ((n = in.read(buf)) > 0) {
+                                        out.write(buf, 0, n);
+                                        done += n;
+                                        if (total > 0 && (done - lastPost > total / 50 || done >= total)) {
+                                            lastPost = done;
+                                            final int pct = (int) Math.min(100, done * 100 / total);
+                                            ui.post(() -> {
+                                                if (bar.isIndeterminate()) bar.setIndeterminate(false);
+                                                bar.setProgress(pct);
+                                                label.setText("正在下载 v" + versionName + " … " + pct + "%");
+                                            });
+                                        }
                                     }
                                 }
+                                downloaded = apk.length() > 100000;
+                                if (!downloaded) throw new java.io.IOException("文件不完整");
                             }
-                            downloaded = apk.length() > 100000;
-                            if (!downloaded) throw new java.io.IOException("文件不完整");
+                        } catch (Exception ex) {
+                            err = ex.getClass().getSimpleName() + " " + ex.getMessage();
+                            try { Thread.sleep(400L * (attempt + 1)); } catch (InterruptedException ignored) {}
                         }
-                    } catch (Exception ex) {
-                        err = ex.getClass().getSimpleName() + " " + ex.getMessage();
-                        try { Thread.sleep(500L * (attempt + 1)); } catch (InterruptedException ignored) {}
                     }
                 }
                 if (downloaded) {

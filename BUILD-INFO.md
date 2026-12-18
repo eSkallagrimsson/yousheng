@@ -32,7 +32,7 @@
 - `music.163.com`：网易云搜索、播放解析、歌词、账号同步/写回
 - `api.bilibili.com`、`www.bilibili.com`、B 站 CDN：搜索、收藏夹同步/写回与媒体
 - 酷我、酷狗、QQ 音乐、5sing、Audius、Jamendo 等音源接口与对应媒体 CDN
-- `github.com`、`raw.githubusercontent.com`：版本清单与更新包下载
+- `github.com`、`raw.githubusercontent.com`、`gh-proxy.com`、`cdn.jsdelivr.net`：版本清单与更新包下载/镜像回退
 
 具体可用域名随第三方接口变化；应用不把用户数据发送到项目作者自建服务器。
 

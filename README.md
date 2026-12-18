@@ -92,7 +92,7 @@
 }
 ```
 
-`apkUrl` 支持相对文件名或绝对 HTTPS URL。
+`apkUrl` 支持相对文件名或绝对 HTTPS URL。客户端在 GitHub 直连失败时会尝试 GitHub 镜像（`apkUrlMirror`、gh-proxy、jsDelivr）并在安装前继续校验 SHA-256 与签名。
 
 ## 构建
 
