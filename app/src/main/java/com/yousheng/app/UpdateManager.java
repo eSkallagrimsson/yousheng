@@ -413,6 +413,16 @@ public class UpdateManager {
             if (expectedVersion > 0 && archive.versionCode != expectedVersion) return false;
             String a = signerSet(current);
             String b = signerSet(archive);
+            if (a.isEmpty()) {
+                try {
+                    a = signerSet(pm.getPackageInfo(ctx.getPackageName(), PackageManager.GET_SIGNATURES));
+                } catch (Exception ignored) {}
+            }
+            if (b.isEmpty()) {
+                try {
+                    b = signerSet(pm.getPackageArchiveInfo(apk.getAbsolutePath(), PackageManager.GET_SIGNATURES));
+                } catch (Exception ignored) {}
+            }
             return !a.isEmpty() && a.equals(b);
         } catch (Exception e) {
             return false;
@@ -422,14 +432,14 @@ public class UpdateManager {
     private static String signerSet(PackageInfo pi) {
         if (pi == null) return "";
         try {
-            Signature[] sigs;
+            Signature[] sigs = null;
             if (Build.VERSION.SDK_INT >= 28) {
                 SigningInfo si = pi.signingInfo;
-                if (si == null) return "";
-                sigs = si.getApkContentsSigners();
-            } else {
-                sigs = pi.signatures;
+                if (si != null) {
+                    try { sigs = si.getApkContentsSigners(); } catch (Exception ignored) {}
+                }
             }
+            if (sigs == null || sigs.length == 0) sigs = pi.signatures;
             if (sigs == null || sigs.length == 0) return "";
             List<String> list = new ArrayList<>();
             for (Signature s : sigs) {
