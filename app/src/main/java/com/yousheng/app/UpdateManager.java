@@ -332,6 +332,9 @@ public class UpdateManager {
                                         }
                                     }
                                 }
+                                if (total > 0 && apk.length() < total) {
+                                    throw new java.io.IOException("下载中断，将自动续传");
+                                }
                                 downloaded = apk.length() > 100000;
                                 if (!downloaded) throw new java.io.IOException("文件不完整");
                             }
@@ -363,9 +366,11 @@ public class UpdateManager {
             ui.post(() -> {
                 if (dlg.isShowing()) dlg.dismiss();
                 if (!fOk) {
+                    Diagnostics.log(act, "update", "更新失败：" + fErr);
                     Toast.makeText(act, "更新失败：" + fErr, Toast.LENGTH_LONG).show();
                     return;
                 }
+                Diagnostics.log(act, "update", "更新包下载并校验成功，准备安装");
                 install(act, apk);
             });
         }).start();
