@@ -1,0 +1,102 @@
+{
+ "kuwo": [
+  {
+   "name": "haitangw",
+   "method": "GET",
+   "url": "https://musicapi.haitangw.net/music/kw.php?id={id}&level={level}&type=json",
+   "levels": [
+    "lossless",
+    "exhigh",
+    "standard"
+   ],
+   "path": "data.url",
+   "headers": {
+    "Referer": "https://musicapi.haitangw.net/"
+   }
+  },
+  {
+   "name": "nxinxz",
+   "method": "GET",
+   "url": "http://music.nxinxz.com/kw.php?id={id}&level={level}&type=json",
+   "levels": [
+    "lossless",
+    "exhigh"
+   ],
+   "path": "data.url"
+  },
+  {
+   "name": "ccwu",
+   "method": "GET",
+   "url": "http://kw.006lp.ccwu.cc:7119/api/song?id={id}&level={level}&stream=0",
+   "levels": [
+    "lossless"
+   ],
+   "path": "data.url"
+  }
+ ],
+ "qq": [
+  {
+   "name": "vkeys",
+   "method": "GET",
+   "url": "https://api.vkeys.cn/music/tencent/song/link?mid={id}&quality={level}",
+   "levels": [
+    10,
+    11,
+    8,
+    4
+   ],
+   "path": "data.url"
+  }
+ ],
+ "netease": [
+  {
+   "name": "haitangw",
+   "method": "GET",
+   "url": "https://musicapi.haitangw.net/music/wy.php?id={id}&level={level}&type=json",
+   "levels": [
+    "lossless",
+    "exhigh",
+    "standard"
+   ],
+   "path": "data.url"
+  },
+  {
+   "name": "rrvenn",
+   "method": "POST",
+   "url": "https://music.rrvenn.cn/Song_V1",
+   "json": {
+    "url": "{id}",
+    "level": "{level}",
+    "type": "json"
+   },
+   "levels": [
+    "lossless",
+    "exhigh"
+   ],
+   "path": "data.url"
+  }
+ ],
+ "kugou": [
+  {
+   "name": "haitangw",
+   "method": "GET",
+   "url": "https://musicapi.haitangw.net/kgqq/kg.php?type=json&id={id}&level={level}",
+   "levels": [
+    "hires",
+    "lossless",
+    "exhigh"
+   ],
+   "path": "data.url"
+  },
+  {
+   "name": "haitangw2",
+   "method": "GET",
+   "url": "https://music.haitangw.cc/kgqq/kg.php?type=json&id={id}&level={level}",
+   "levels": [
+    "hires",
+    "lossless"
+   ],
+   "path": "data.url"
+  }
+ ]
+}

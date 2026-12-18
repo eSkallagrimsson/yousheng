@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#F7F7F8</color>
+    <color name="bg_top">#FFFFFF</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="bg_card_2">#EEEEF1</color>
+    <color name="line">#E3E3E7</color>
+    <color name="text">#1A1A1C</color>
+    <color name="text_dim">#6E6E76</color>
+    <color name="accent">#FF2FD3C6</color>
+    <color name="accent_2">#FF5FE3D8</color>
+    <color name="ic_launcher_bg">#FF2FD3C6</color>
+    <!-- 设计 token -->
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_high">#F2F2F4</color>
+    <color name="outline">#E0E0E4</color>
+    <color name="text_primary">#1A1A1C</color>
+    <color name="text_secondary">#5C5C64</color>
+    <color name="text_tertiary">#8E8E93</color>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_search">搜索音乐</string>
+    <string name="shortcut_daily">每日推荐</string>
+    <string name="shortcut_queue">播放队列</string>
+</resources>

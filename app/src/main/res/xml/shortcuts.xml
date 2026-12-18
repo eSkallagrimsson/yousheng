@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:shortcutLongLabel="@string/shortcut_search">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.yousheng.app"
+            android:targetClass="com.yousheng.app.MainActivity">
+            <extra android:name="shortcut" android:value="search" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="daily"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_daily"
+        android:shortcutLongLabel="@string/shortcut_daily">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.yousheng.app"
+            android:targetClass="com.yousheng.app.MainActivity">
+            <extra android:name="shortcut" android:value="daily" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="queue"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_queue"
+        android:shortcutLongLabel="@string/shortcut_queue">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.yousheng.app"
+            android:targetClass="com.yousheng.app.MainActivity">
+            <extra android:name="shortcut" android:value="queue" />
+        </intent>
+    </shortcut>
+</shortcuts>
