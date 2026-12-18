@@ -1,8 +1,8 @@
 {
   "versionCode": 3,
   "versionName": "1.1.1",
-  "apkUrl": "https://cdn.jsdelivr.net/gh/eSkallagrimsson/yousheng@v1.1.1/apk/Yousheng-v1.1.1.apk",
+  "apkUrl": "https://gh-proxy.com/https://github.com/eSkallagrimsson/yousheng/releases/download/v1.1.1/Yousheng-v1.1.1.apk",
   "sha256": "979c9c525e8679ea9f272282a1aab99154cb53e7201f2915c2eaa5ce18770c2a",
   "changelog": "由声 v1.1.1（versionCode 3）\n\n- 在线更新默认指向 GitHub Releases\n- 支持自动检查、缓存复用、断点续传、跳过版本与授权后自动续装\n- 搜索结果筛选排序、封面主色动态配色、歌词翻译与分享卡片\n- 歌单拖动排序、批量移除与撤销\n- 下载管理、暂停/继续与文件位置\n- 网易云/B站同步、同步中心与手动云端写回\n- 增加 MIT 许可证、免责声明、合规、安全与构建说明\n\n当前 APK 为 debug 签名；请以发布页 SHA-256 为准。",
-  "apkUrlMirror": "https://gh-proxy.com/https://github.com/eSkallagrimsson/yousheng/releases/download/v1.1.1/Yousheng-v1.1.1.apk"
+  "apkUrlMirror": "https://cdn.jsdelivr.net/gh/eSkallagrimsson/yousheng@main/apk/Yousheng-v1.1.1.apk"
 }
