@@ -68,7 +68,7 @@ public class UpdateManager {
 
     private static String url(Context c) {
         String saved = c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_URL, "");
-        if (saved != null && !saved.trim().isEmpty()) return saved.trim();
+        if (saved != null && !saved.trim().isEmpty() && isHttps(saved.trim())) return saved.trim();
         return BuildConfig.UPDATE_MANIFEST_URL == null ? "" : BuildConfig.UPDATE_MANIFEST_URL.trim();
     }
 
