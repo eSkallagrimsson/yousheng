@@ -72,9 +72,14 @@ public class UpdateManager {
         return BuildConfig.UPDATE_MANIFEST_URL == null ? "" : BuildConfig.UPDATE_MANIFEST_URL.trim();
     }
 
+    private static boolean isTrial(Activity act) {
+        return act != null && act.getPackageName() != null
+                && act.getPackageName().endsWith(".trial");
+    }
+
     /** 启动后静默检查：12 小时内最多一次，只在新版本到来时弹窗。 */
     public static void autoCheck(Activity act) {
-        if (act == null) return;
+        if (act == null || isTrial(act)) return;
         SharedPreferences sp = act.getSharedPreferences(PREF, Context.MODE_PRIVATE);
         long now = System.currentTimeMillis();
         long last = sp.getLong("last_update_check", 0);
@@ -87,7 +92,7 @@ public class UpdateManager {
 
     /** 用户授权未知来源安装后回到应用，自动继续安装待安装包。 */
     public static void maybeInstallPending(Activity act) {
-        if (act == null) return;
+        if (act == null || isTrial(act)) return;
         SharedPreferences sp = act.getSharedPreferences(PREF, Context.MODE_PRIVATE);
         String path = sp.getString(KEY_PENDING_APK, "");
         if (path == null || path.isEmpty()) return;
@@ -145,6 +150,10 @@ public class UpdateManager {
 
     /** 检查更新（后台线程请求，主线程弹窗） */
     public static void check(Activity act) {
+        if (isTrial(act)) {
+            Toast.makeText(act, "独立测试版不接收正式版更新", Toast.LENGTH_SHORT).show();
+            return;
+        }
         checkInternal(act, false);
     }
 
@@ -462,19 +471,40 @@ public class UpdateManager {
             act.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
                     .putString(KEY_PENDING_APK, apk.getAbsolutePath()).apply();
             Toast.makeText(act, "请允许「由声」安装未知应用，授权后返回会自动继续安装", Toast.LENGTH_LONG).show();
-            act.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + act.getPackageName())));
+            Uri pkg = Uri.parse("package:" + act.getPackageName());
+            try {
+                act.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg));
+            } catch (Exception first) {
+                try {
+                    act.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg));
+                } catch (Exception ignored) {
+                    Diagnostics.log(act, "update", "系统未找到安装未知应用设置页：" + first.getClass().getSimpleName());
+                    Toast.makeText(act, "请在系统设置中手动开启「安装未知应用」后重试", Toast.LENGTH_LONG).show();
+                }
+            }
             return;
         }
         try {
             act.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
                     .remove(KEY_PENDING_APK).apply();
             Uri uri = FileProvider.getUriForFile(act, act.getPackageName() + ".fileprovider", apk);
+            String mime = "application/vnd.android.package-archive";
             Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.setDataAndType(uri, mime);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            act.startActivity(i);
+            i.setClipData(android.content.ClipData.newUri(act.getContentResolver(), "apk", uri));
+            try {
+                act.startActivity(i);
+            } catch (Exception first) {
+                // 个别 OEM 安装器只注册 ACTION_INSTALL_PACKAGE，作为兼容回退。
+                Intent alt = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+                alt.setDataAndType(uri, mime);
+                alt.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                alt.setClipData(android.content.ClipData.newUri(act.getContentResolver(), "apk", uri));
+                act.startActivity(alt);
+            }
         } catch (Exception e) {
+            Diagnostics.log(act, "update", "拉起安装器失败：" + e.getClass().getSimpleName());
             Toast.makeText(act, "安装失败：" + e.getClass().getSimpleName(), Toast.LENGTH_LONG).show();
         }
     }

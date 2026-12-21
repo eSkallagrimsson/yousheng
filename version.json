@@ -1,8 +1,8 @@
 {
-  "versionCode": 3,
-  "versionName": "1.1.1",
-  "apkUrl": "https://gh-proxy.com/https://github.com/eSkallagrimsson/yousheng/releases/download/v1.1.1/Yousheng-v1.1.1.apk",
-  "sha256": "979c9c525e8679ea9f272282a1aab99154cb53e7201f2915c2eaa5ce18770c2a",
-  "changelog": "由声 v1.1.1（versionCode 3）\n\n- 在线更新默认指向 GitHub Releases\n- 支持自动检查、缓存复用、断点续传、跳过版本与授权后自动续装\n- 搜索结果筛选排序、封面主色动态配色、歌词翻译与分享卡片\n- 歌单拖动排序、批量移除与撤销\n- 下载管理、暂停/继续与文件位置\n- 网易云/B站同步、同步中心与手动云端写回\n- 增加 MIT 许可证、免责声明、合规、安全与构建说明\n\n当前 APK 为 debug 签名；请以发布页 SHA-256 为准。",
-  "apkUrlMirror": "https://cdn.jsdelivr.net/gh/eSkallagrimsson/yousheng@main/apk/Yousheng-v1.1.1.apk"
+  "versionCode": 4,
+  "versionName": "1.1.2",
+  "apkUrl": "https://gh-proxy.com/https://github.com/eSkallagrimsson/yousheng/releases/download/v1.1.2/Yousheng-v1.1.2.apk",
+  "sha256": "363401ebecd9dd31615da46a8c6853224bc81fe3a0b07c2392d6189854e26f03",
+  "changelog": "由声 v1.1.2（versionCode 4）\n\n- 播放队列与歌词改为底部面板，支持拖动排序、左滑移除、清空撤销、下拉关闭\n- 歌词面板切歌同步；设置搜索、下载删除撤销、空状态与骨架优化\n- 六个平台账号状态与凭据提示，分页同步、账号切换隔离与退出清理\n- 会员/付费/地区/试听/仅下载等权益标签，受限下载拦截\n- 本地音频、歌单 JSON 导入导出，文件选择器与权限处理\n- 浅色主题、大字体与无障碍改进；修复下载撤销与本地音频下载问题\n\n当前 APK 沿用原发布证书；请以发布页 SHA-256 为准。",
+  "apkUrlMirror": "https://cdn.jsdelivr.net/gh/eSkallagrimsson/yousheng@main/apk/Yousheng-v1.1.2.apk"
 }

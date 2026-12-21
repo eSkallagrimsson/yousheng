@@ -23,6 +23,8 @@ public class UndoBar {
             TextView tv = new TextView(activity);
             tv.setTag("yousheng_undo_bar");
             tv.setText(message + "    撤销");
+            tv.setContentDescription(message + "，点击撤销");
+            tv.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             tv.setTextColor(0xFFFFFFFF);
             tv.setTextSize(13);
             tv.setGravity(Gravity.CENTER_VERTICAL);
@@ -45,7 +47,7 @@ public class UndoBar {
             root.addView(tv);
             tv.postDelayed(() -> {
                 try { root.removeView(tv); } catch (Exception ignored) {}
-            }, 5000);
+            }, 8000);
         } catch (Exception ignored) {}
     }
 }

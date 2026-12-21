@@ -92,8 +92,9 @@ public class Relays {
         return cur;
     }
 
-    private static String extOf(String url) {
-        String low = url.split("\\?")[0].toLowerCase();
+    static String extOf(String url) {
+        if (url == null) return "mp3";
+        String low = url.split("[?#]", 2)[0].toLowerCase(java.util.Locale.ROOT);
         if (low.endsWith(".flac")) return "flac";
         if (low.endsWith(".m4a")) return "m4a";
         if (low.endsWith(".ogg")) return "ogg";
@@ -101,8 +102,9 @@ public class Relays {
         return "mp3";
     }
 
-    private static String mimeOf(String ext) {
-        switch (ext) {
+    static String mimeOf(String ext) {
+        if (ext == null) return "audio/mpeg";
+        switch (ext.toLowerCase(java.util.Locale.ROOT)) {
             case "flac": return "audio/flac";
             case "m4a": return "audio/mp4";
             case "ogg": return "audio/ogg";
@@ -168,7 +170,7 @@ public class Relays {
                         Sources.Stream s = new Sources.Stream();
                         s.url = u;
                         s.mime = mimeOf(ext);
-                        s.quality = ("flac".equals(ext) || "wav".equals(ext)) ? "无损 " + ext.toUpperCase() : "标准";
+                        s.quality = ("flac".equals(ext) || "wav".equals(ext)) ? "无损 " + ext.toUpperCase(java.util.Locale.ROOT) : "标准";
                         s.bitrate = 0;
                         s.headers.put("User-Agent", "Mozilla/5.0");
                         String ref = headers.get("Referer");

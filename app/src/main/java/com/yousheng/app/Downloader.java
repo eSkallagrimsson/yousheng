@@ -88,8 +88,19 @@ public class Downloader {
         enqueue(ctx, t, true);
     }
 
+    static boolean isLocalSource(Track t) {
+        return t != null && ("local".equals(t.source)
+                || (t.extra != null && t.extra.optString("uri", "").startsWith("content://")));
+    }
+
     private static void enqueue(Context ctx, Track t, boolean replace) {
         if (ctx == null || t == null) return;
+        if (isLocalSource(t)) {
+            android.widget.Toast.makeText(ctx, "本地音频已经在设备中，无需重复下载",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!Entitlement.allowDownload(ctx, t)) return;
         Data input = new Data.Builder().putString(KEY_TRACK, t.toJson().toString()).build();
         Constraints constraints = new Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)

@@ -41,8 +41,11 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
     private boolean bound = false;
     private boolean dragging = false;
     private String lyricFor = "";
+    private LyricSheet lyricSheet;
+    private QueueSheet queueSheet;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView pSpeed, pTimer;
+    private TextView pSpeed, pTimer, pQuality;
+    private String renderedTrackKey = "";
     private TextView pSources;
     private List<Track> altTracks = new ArrayList<>();
     private String altFor = "";
@@ -71,7 +74,7 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
     private final ServiceConnection conn = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName n, IBinder b) {
             service = ((MusicService.LocalBinder) b).getService();
-            service.setListener(PlayerActivity.this);
+            service.addListener(PlayerActivity.this);
             bound = true;
             render();
             String err = service.getLastError();
@@ -84,6 +87,7 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
         @Override public void onServiceDisconnected(ComponentName n) { bound = false; service = null; }
     };
 
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         setContentView(R.layout.activity_player);
@@ -99,6 +103,9 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
         play = findViewById(R.id.pPlay);
         shuffle = findViewById(R.id.pShuffle);
         repeat = findViewById(R.id.pRepeat);
+        pSpeed = findViewById(R.id.pSpeed);
+        pTimer = findViewById(R.id.pTimer);
+        pQuality = findViewById(R.id.pQuality);
 
         pSources = findViewById(R.id.pSources);
         pSources.setOnClickListener(v -> showAltSources());
@@ -120,6 +127,7 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
                 } else if (a == android.view.MotionEvent.ACTION_UP) {
                     float dy = sy - e.getY();
                     if (dy > 60 && Math.abs(e.getX() - sx) < dy * 2) setCollapsed(true);
+                    else v.performClick();
                 }
                 return true;
             }
@@ -142,6 +150,8 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
             boolean on = Store.toggleFavorite(now);
             Toast.makeText(this, on ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
             if (!on) UndoBar.show(this, "已取消收藏", () -> { Store.toggleFavorite(now); render(); });
+            bounce(pFav);
+            try { pFav.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
             render();
         });
         View dl = findViewById(R.id.pDownload);
@@ -151,13 +161,8 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
         title.setOnLongClickListener(v -> { shareLyricCard(); return true; });
         lyric.setOnLongClickListener(v -> { shareLyricCard(); return true; });
         source.setOnLongClickListener(v -> { showEqualizer(); return true; });
-        if (lyricScroll != null) lyricScroll.setOnTouchListener((v, e) -> {
-            int a = e.getActionMasked();
-            if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_MOVE) {
-                manualLyricUntil = System.currentTimeMillis() + 4000;
-            }
-            return false;
-        });
+        if (lyricScroll != null) lyricScroll.setOnScrollChangeListener((v, sx, sy, oldX, oldY) ->
+                manualLyricUntil = System.currentTimeMillis() + 4000);
         lyric.setOnTouchListener(new View.OnTouchListener() {
             float dx, dy;
             long downAt;
@@ -172,6 +177,7 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
                         int line = lyric.getLayout().getLineForVertical((int) e.getY());
                         if (line >= 0 && line < lrcTime.size()) {
                             manualLyricUntil = 0;
+                            v.performClick();
                             service.seekTo(lrcTime.get(line));
                             Toast.makeText(PlayerActivity.this, "已跳转到选中的歌词", Toast.LENGTH_SHORT).show();
                             return true;
@@ -241,6 +247,12 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
         }
     };
 
+    private void bounce(View v) {
+        if (v == null) return;
+        v.animate().scaleX(1.22f).scaleY(1.22f).setDuration(90).withEndAction(() ->
+                v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()).start();
+    }
+
     private void updateMini(Track t) {
         if (t == null) return;
         if (miniTitle != null) miniTitle.setText(t.title);
@@ -305,6 +317,16 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
         if (t == null) return;
         title.setText(t.title);
         artist.setText(t.artist);
+        if (lyricSheet != null && lyricSheet.isShowing()) lyricSheet.setTrackTitle(t.title);
+        if (!t.key().equals(renderedTrackKey)) {
+            renderedTrackKey = t.key();
+            cover.setAlpha(0.25f);
+            cover.setScaleX(0.94f);
+            cover.setScaleY(0.94f);
+            cover.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();
+            title.setAlpha(0.45f);
+            title.animate().alpha(1f).setDuration(200).start();
+        }
         String streamLabel = service.getStreamLabel();
         boolean belowPref = service.isStreamBelowPreferredQuality();
         String waitState = service.getPlaybackStatusLabel();
@@ -312,6 +334,13 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
                 + (belowPref ? " · 低于偏好" : "")
                 + (service.isFmMode() ? " · FM 模式" : "")
                 + (waitState.isEmpty() ? "" : " · " + waitState));
+        if (pQuality != null) {
+            int pref = Sources.getQualityPref();
+            String q = (service.getStreamLabel() == null || service.getStreamLabel().isEmpty())
+                    ? (pref == 0 ? "标准" : (pref == 2 ? "无损" : "高品"))
+                    : (streamLabel.length() > 12 ? streamLabel.substring(0, 12) : streamLabel);
+            pQuality.setText("音质：" + q);
+        }
         pSources.setVisibility(View.GONE);
         if (!t.key().equals(altFor)) { altFor = t.key(); altTracks.clear(); loadAltSources(t); }
         final String cv = t.cover;
@@ -337,6 +366,7 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
         }
         accent = (colorKey.equals(coverAccentFor) && coverAccent != 0)
                 ? coverAccent : Ui.playerAccent(this, t.source);
+        if (pQuality != null) pQuality.setTextColor(accent);
         android.view.View glow = findViewById(R.id.pGlow);
         if (glow != null && glow.getBackground() != null) {
             glow.getBackground().mutate().setColorFilter(new android.graphics.PorterDuffColorFilter(
@@ -392,6 +422,23 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
         }
     }
 
+    private void openQueueSheet() {
+        if (queueSheet != null) queueSheet.dismiss();
+        queueSheet = QueueSheet.show(this);
+    }
+
+    private void openLyricsSheet() {
+        if (lrcText.isEmpty()) {
+            Toast.makeText(this, "当前歌曲还没有歌词", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (lyricSheet != null) lyricSheet.dismiss();
+        Track cur = service == null ? null : service.current();
+        lyricSheet = new LyricSheet(this, cur == null ? "" : cur.title);
+        lyricSheet.update(lyric.getText(), lrcIndex);
+        lyricSheet.show();
+    }
+
     private void renderLyric() {
         boolean night = Ui.isNight(this);
         int highlight = night ? lighten(accent, 0.55f) : darken(accent, 0.25f);
@@ -425,6 +472,9 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
             }
         }
         lyric.setText(sb);
+        if (lyricSheet != null && lyricSheet.isShowing()) {
+            lyricSheet.update(sb, lrcIndex);
+        }
         if (lrcIndex >= 0) {
             int line = Math.max(0, lrcIndex);
             lyric.post(() -> {
@@ -522,6 +572,9 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
             w.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT,
                     android.view.WindowManager.LayoutParams.WRAP_CONTENT);
             w.setGravity(android.view.Gravity.BOTTOM);
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.5f);
+            w.setWindowAnimations(R.style.SheetAnim);
         }
         TextView tr = d.findViewById(R.id.rowLrcTrans);
         if (tr != null) tr.setText(showTrans ? "关闭歌词翻译" : "显示歌词翻译 / 罗马音");
@@ -531,7 +584,11 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
             int id = v.getId();
             if (id == R.id.moreSheetClose) { d.dismiss(); return; }
             if (id == R.id.rowQueue) {
-                startActivity(new Intent(this, QueueActivity.class));
+                d.dismiss();
+                openQueueSheet();
+            } else if (id == R.id.rowLyricsSheet) {
+                d.dismiss();
+                openLyricsSheet();
             } else if (id == R.id.rowSpeed) {
                 cycleSpeed();
             } else if (id == R.id.rowTimer) {
@@ -567,8 +624,8 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
             d.dismiss();
         };
         int[] ids = {R.id.rowQueue, R.id.rowSpeed, R.id.rowTimer, R.id.rowRetry, R.id.rowSource,
-                R.id.rowEq, R.id.rowLrcPrev, R.id.rowLrcNext, R.id.rowLrcTrans, R.id.rowShare,
-                R.id.rowExitFm, R.id.moreSheetClose};
+                R.id.rowEq, R.id.rowLyricsSheet, R.id.rowLrcPrev, R.id.rowLrcNext, R.id.rowLrcTrans,
+                R.id.rowShare, R.id.rowExitFm, R.id.moreSheetClose};
         for (int id : ids) {
             View row = d.findViewById(id);
             if (row != null) row.setOnClickListener(click);
@@ -615,6 +672,8 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
         float s = service != null ? service.getSpeed() : prefs.getFloat("speed", 1f);
         String t = fmtSpeed(s);
         if (pSpeed != null && !t.equals(pSpeed.getText().toString())) pSpeed.setText(t);
+        if (pSpeed != null) pSpeed.setTextColor(Math.abs(s - 1f) < 0.001f
+                ? Ui.color(this, R.color.text_dim) : accent);
     }
 
     private static String fmtSpeed(float s) {
@@ -625,30 +684,29 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
 
     private void showTimerDialog() {
         final String[] items = {"关闭定时", "15 分钟", "30 分钟", "45 分钟", "60 分钟"};
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("睡眠定时")
-                .setItems(items, (d, which) -> {
-                    int minutes = which == 0 ? 0 : which * 15;
-                    if (service != null) {
-                        service.setSleepTimer(minutes);
-                        Toast.makeText(this, minutes == 0 ? "已关闭定时" : ("已设置 " + minutes + " 分钟后暂停"),
-                                Toast.LENGTH_SHORT).show();
-                    }
-                    updateTimerLabel();
-                }).show();
+        OptionSheet.show(this, "睡眠定时", java.util.Arrays.asList(items), -1, which -> {
+            int minutes = which == 0 ? 0 : which * 15;
+            if (service != null) {
+                service.setSleepTimer(minutes);
+                Toast.makeText(this, minutes == 0 ? "已关闭定时" : ("已设置 " + minutes + " 分钟后暂停"),
+                        Toast.LENGTH_SHORT).show();
+            }
+            updateTimerLabel();
+        });
     }
 
     private void updateTimerLabel() {
         long end = service != null ? service.getSleepEndAt() : 0;
         String t;
         if (end <= 0) {
-            t = "定时";
+            t = "未定时";
         } else {
             long left = Math.max(0, end - System.currentTimeMillis());
             int minutes = (int) Math.ceil(left / 60000.0);
             t = "定时 " + Math.max(1, minutes) + "分";
         }
         if (pTimer != null && !t.equals(pTimer.getText().toString())) pTimer.setText(t);
+        if (pTimer != null) pTimer.setTextColor(end > 0 ? accent : Ui.color(this, R.color.text_dim));
     }
 
     private void adjustLrc(int delta) {
@@ -820,12 +878,10 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
     private void showEqualizer() {
         if (service == null) return;
         final String[] presets = service.getEqPresets();
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("音效（均衡器）")
-                .setItems(presets, (d, which) -> {
-                    service.setEqPreset(which);
-                    Toast.makeText(this, "音效：" + presets[which], Toast.LENGTH_SHORT).show();
-                }).show();
+        OptionSheet.show(this, "音效（均衡器）", java.util.Arrays.asList(presets), -1, which -> {
+            service.setEqPreset(which);
+            Toast.makeText(this, "音效：" + presets[which], Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void queueOrShowPlaybackError(String text) {
@@ -858,7 +914,7 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        if (service != null) service.setListener(this);
+        if (service != null) service.addListener(this);
         if (bound && service != null) render();
         if (pendingPlaybackError != null && !pendingPlaybackError.isEmpty()) {
             String msg = pendingPlaybackError;
@@ -876,7 +932,15 @@ public class PlayerActivity extends AppCompatActivity implements MusicService.Li
     @Override public void onStateChanged() { runOnUiThread(this::render); }
 
     @Override protected void onDestroy() {
-        if (service != null) service.setListener(null);
+        if (lyricSheet != null) {
+            lyricSheet.dismiss();
+            lyricSheet = null;
+        }
+        if (queueSheet != null) {
+            queueSheet.dismiss();
+            queueSheet = null;
+        }
+        if (service != null) service.removeListener(this);
         handler.removeCallbacks(tick);
         if (bound) { unbindService(conn); bound = false; }
         super.onDestroy();

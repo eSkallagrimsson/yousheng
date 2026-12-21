@@ -20,8 +20,8 @@ import okhttp3.ResponseBody;
 
 /**
  * 账号同步：把已登录的原平台账号数据拉进由声。
- * 目前支持：网易云（歌单 + 我喜欢的音乐 + 听歌记录）、B站（收藏夹 + 观看历史）。
- * 其它平台：保存 Cookie（可用于播放/下载），深度同步待接入。
+ * 支持：网易云（歌单 + 我喜欢的音乐 + 听歌记录）、B站（收藏夹 + 观看历史）、
+ * 酷狗与酷我（登录态校验、账号歌单与可公开读取的曲目）。
  */
 public class SyncCenter {
 
@@ -267,6 +267,12 @@ public class SyncCenter {
 
     public static void saveCookie(String source, String cookie) {
         if (cookie == null) cookie = "";
+        String old = Store.cookies().optString(source, "");
+        if (!old.equals(cookie)) {
+            cancelSync();
+            Store.clearSyncPlatformState(source);
+            Store.clearLastSyncMeta();
+        }
         Sources.COOKIES.put(source, cookie);
         JSONObject o = Store.cookies();
         try { o.put(source, cookie); } catch (Exception ignored) {}
@@ -302,6 +308,313 @@ public class SyncCenter {
         catch (Exception e) { return ""; }
     }
 
+    // ------------------------------------------------------------ 酷狗 / 酷我
+    private static String cookiePrefix(String cookie, String prefix) {
+        if (cookie == null) return "";
+        for (String part : cookie.split(";")) {
+            String p = part.trim();
+            if (p.startsWith(prefix)) {
+                int i = p.indexOf('=');
+                return i > 0 ? p.substring(i + 1).trim() : "";
+            }
+        }
+        return "";
+    }
+
+    private static List<String> scrapeIds(String text, String regex) {
+        java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+        if (text == null) return new ArrayList<>();
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(regex).matcher(text);
+            while (m.find()) {
+                String id = m.group(1);
+                if (id == null) {
+                    try { id = m.group(2); } catch (Exception ignored) {}
+                }
+                if (id != null && id.length() >= 3) ids.add(id);
+            }
+        } catch (Exception ignored) {}
+        return new ArrayList<>(ids);
+    }
+
+    private static void collectIds(JSONObject obj, java.util.LinkedHashSet<String> out) {
+        if (obj == null) return;
+        java.util.Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String key = it.next();
+            Object value = obj.opt(key);
+            if (value instanceof JSONObject) {
+                collectIds((JSONObject) value, out);
+            } else if (value instanceof JSONArray) {
+                JSONArray arr = (JSONArray) value;
+                for (int i = 0; i < arr.length() && i < 200; i++) {
+                    Object child = arr.opt(i);
+                    if (child instanceof JSONObject) collectIds((JSONObject) child, out);
+                }
+            } else if (("specialid".equals(key) || "listid".equals(key) || "list_id".equals(key)
+                    || "playlistid".equals(key) || "playlist_id".equals(key))) {
+                String id = String.valueOf(value).trim();
+                if (id.matches("[0-9]{3,}")) out.add(id);
+            }
+        }
+    }
+
+    private static String decodeNick(String value) {
+        try { return java.net.URLDecoder.decode(value == null ? "" : value, "UTF-8"); }
+        catch (Exception e) { return value == null ? "" : value; }
+    }
+
+    private static Track kugouTrack(JSONObject it) {
+        if (it == null) return null;
+        String hash = it.optString("hash");
+        if (hash.isEmpty()) return null;
+        Track t = new Track();
+        t.id = hash;
+        t.source = "kugou";
+        String filename = it.optString("filename");
+        String title = it.optString("songname");
+        String artist = it.optString("singername");
+        if ((title == null || title.isEmpty()) && filename != null) {
+            int p = filename.indexOf(" - ");
+            if (p > 0) {
+                if (artist == null || artist.isEmpty()) artist = filename.substring(0, p);
+                title = filename.substring(p + 3);
+            } else {
+                title = filename;
+            }
+        }
+        if (artist == null) artist = "";
+        t.title = title == null ? "" : title.trim();
+        t.artist = artist.trim();
+        t.album = it.optString("album_name", "");
+        t.duration = it.optInt("duration", 0);
+        try { t.extra.put("hash", hash); } catch (Exception ignored) {}
+        String cover = it.optString("union_cover", it.optString("imgurl", ""));
+        if (!cover.isEmpty()) {
+            cover = cover.replace("{size}", "400").replace("http://", "https://");
+            if (cover.startsWith("//")) cover = "https:" + cover;
+            t.cover = cover;
+        }
+        return t.title.isEmpty() ? null : t;
+    }
+
+    private static Track kuwoTrack(JSONObject it) {
+        if (it == null) return null;
+        String rid = it.optString("rid");
+        String musicrid = it.optString("musicrid");
+        if (rid.isEmpty() && musicrid.startsWith("MUSIC_")) rid = musicrid.substring(6);
+        if (rid.isEmpty()) return null;
+        Track t = new Track();
+        t.id = rid;
+        t.source = "kuwo";
+        t.title = it.optString("name", it.optString("songname", "")).trim();
+        t.artist = it.optString("artist", it.optString("singername", "")).trim();
+        t.album = it.optString("album", "");
+        t.duration = it.optInt("duration", 0);
+        try { t.extra.put("rid", rid); } catch (Exception ignored) {}
+        String cover = it.optString("pic", it.optString("albumpic", ""));
+        if (!cover.isEmpty()) {
+            cover = cover.replace("http://", "https://");
+            if (cover.startsWith("//")) cover = "https:" + cover;
+            t.cover = cover;
+        }
+        return t.title.isEmpty() ? null : t;
+    }
+
+    private static String syncKugou(Progress progress) {
+        String ck = Sources.COOKIES.get("kugou");
+        if (ck == null || ck.trim().isEmpty()) return null;
+        try {
+            if (progress != null) progress.onProgress("正在同步酷狗账号…");
+            String uid = cookieValue(ck, "userid");
+            if (uid.isEmpty()) uid = cookieValue(ck, "kg_user_id");
+            if (!uid.isEmpty()) Store.rememberSyncAccount("kugou", uid);
+            String nick = decodeNick(cookieValue(ck, "NickName"));
+            if (nick.isEmpty()) nick = decodeNick(cookieValue(ck, "nickname"));
+            if (!nick.isEmpty()) Store.setSyncNickname("kugou", nick);
+            Map<String, String> h = hdr("kugou", "https://www.kugou.com/");
+            java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+
+            // 登录后的网页账号页可能直接提供歌单链接；移动端账号接口有数据时再作为补充。
+            for (String url : new String[]{
+                    "https://www.kugou.com/yy/html/user/playlist.html",
+                    "https://www.kugou.com/yy/html/user/index.html"}) {
+                try {
+                    String html = Http.getText(url, h, Http.CLIENT);
+                    ids.addAll(scrapeIds(html,
+                            "(?:specialid|listid|list_id)[\\\"'=: ]+(\\d{3,})|/plist/(?:list/)?(\\d+)(?:\\.html)?"));
+                    if (ids.size() >= 20) break;
+                } catch (Exception ignored) {}
+            }
+            if (!uid.isEmpty()) {
+                for (String url : new String[]{
+                        "http://mobilecdn.kugou.com/api/v3/user/playlist?plat=0&userid=" + enc(uid)
+                                + "&page=1&pagesize=30",
+                        "http://mobilecdn.kugou.com/api/v3/user/playlist?plat=0&userid=" + enc(uid)
+                                + "&page=1&pagesize=30&token=" + enc(cookieValue(ck, "t"))}) {
+                    try {
+                        JSONObject o = new JSONObject(Http.getText(url, h, Http.CLIENT));
+                        collectIds(o, ids);
+                        if (ids.size() >= 20) break;
+                    } catch (Exception ignored) {}
+                }
+            }
+            if (ids.isEmpty()) {
+                return "酷狗：" + (nick.isEmpty() ? "登录态已保存" : "已登录（" + nick + "）")
+                        + "，账号歌单接口未返回数据；Cookie 已保留，可用于搜索、播放和下载";
+            }
+            int plCount = 0, songCount = 0;
+            int n = 0;
+            for (String id : ids) {
+                if (cancelRequested || n++ >= 20) break;
+                try {
+                    JSONObject o = new JSONObject(Http.getText(
+                            "http://mobilecdn.kugou.com/api/v3/special/song?specialid=" + enc(id)
+                                    + "&page=1&pagesize=100&version=9108", h, Http.CLIENT));
+                    JSONObject data = o.optJSONObject("data");
+                    JSONArray arr = data == null ? null : data.optJSONArray("info");
+                    if (arr == null) continue;
+                    List<Track> list = new ArrayList<>();
+                    for (int i = 0; i < arr.length(); i++) {
+                        Track t = kugouTrack(arr.optJSONObject(i));
+                        if (t != null) list.add(t);
+                    }
+                    if (list.isEmpty()) continue;
+                    String name = "酷狗歌单 " + id;
+                    songCount += Store.mergeSyncedPlaylist("酷狗·" + name, list,
+                            "kugou:" + id, "酷狗", list.get(0).cover);
+                    plCount++;
+                    if (name.contains("喜欢")) Store.mergeFavorites(list);
+                } catch (Exception ignored) {}
+            }
+            return "酷狗：" + (nick.isEmpty() ? "" : "已登录（" + nick + "），")
+                    + "歌单 " + plCount + " 个，曲目 " + songCount + " 首"
+                    + (plCount == 0 ? "（账号歌单接口未返回可同步数据）" : "");
+        } catch (Exception e) {
+            return "酷狗：同步失败（" + e.getClass().getSimpleName() + "）";
+        }
+    }
+
+    private static String kuwoSecret(String cookieValue) {
+        try {
+            final long mul = 9253L, inc = 23L, mod = 2147483647L, seed = 59910100L;
+            long state = (mul * seed + inc) % mod;
+            StringBuilder out = new StringBuilder();
+            for (byte b : cookieValue.getBytes("UTF-8")) {
+                long mask = state * 255L / mod;
+                out.append(String.format(java.util.Locale.US, "%02x", (b & 0xff) ^ mask));
+                state = (mul * state + inc) % mod;
+            }
+            int nonce = 10000000 + new java.util.Random().nextInt(90000000);
+            out.append(String.format(java.util.Locale.US, "%08x", nonce));
+            return out.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static Map<String, String> kuwoSignedHeaders(String ck) {
+        Map<String, String> h = hdr("kuwo", "https://www.kuwo.cn/");
+        String csrf = cookieValue(ck, "kw_token");
+        if (csrf.isEmpty()) csrf = cookieValue(ck, "csrf");
+        h.put("csrf", csrf);
+        String hm = cookiePrefix(ck, "Hm_Iuvt_");
+        if (!hm.isEmpty()) {
+            String secret = kuwoSecret(hm);
+            if (!secret.isEmpty()) h.put("Secret", secret);
+        }
+        return h;
+    }
+
+    private static String reqId() {
+        return String.format(java.util.Locale.US, "%08x-%04x-%04x-%04x-%012x",
+                new java.util.Random().nextInt(), new java.util.Random().nextInt(0x10000),
+                new java.util.Random().nextInt(0x10000), new java.util.Random().nextInt(0x10000),
+                (long) (new java.util.Random().nextDouble() * 0x1000000000000L));
+    }
+
+    private static String syncKuwo(Progress progress) {
+        String ck = Sources.COOKIES.get("kuwo");
+        if (ck == null || ck.trim().isEmpty()) return null;
+        try {
+            if (progress != null) progress.onProgress("正在校验酷我账号…");
+            String uid = cookieValue(ck, "userid");
+            if (uid.isEmpty()) uid = cookieValue(ck, "uid");
+            String nick = decodeNick(cookieValue(ck, "uname3"));
+            if (nick.isEmpty()) nick = decodeNick(cookieValue(ck, "username"));
+            if (!nick.isEmpty()) Store.setSyncNickname("kuwo", nick);
+            String sid = cookieValue(ck, "sid");
+            if (uid.isEmpty()) {
+                return "酷我：登录态缺少账号 ID，请重新登录";
+            }
+            Store.rememberSyncAccount("kuwo", uid);
+            if (!sid.isEmpty()) {
+                String sidCore = sid.split("_")[0];
+                try {
+                    Map<String, String> ch = hdr("kuwo", "https://www.kuwo.cn/");
+                    String ack = postForm("https://www.kuwo.cn/api/user/checkLogin",
+                            "uid=" + enc(uid) + "&sid=" + enc(sidCore), ch);
+                    if (ack != null && new JSONObject(ack).optInt("status", 0) != 200) {
+                        return "酷我：登录已过期，请重新登录";
+                    }
+                } catch (Exception ignored) {}
+            }
+            String kw = cookieValue(ck, "kw_token");
+            String hm = cookiePrefix(ck, "Hm_Iuvt_");
+            if (kw.isEmpty() || hm.isEmpty()) {
+                return "酷我：登录态缺少网页会话字段"
+                        + (nick.isEmpty() ? "" : "（" + nick + "）") + "，请重新登录后再同步";
+            }
+            Map<String, String> h = kuwoSignedHeaders(ck);
+            java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+            for (String url : new String[]{
+                    "https://www.kuwo.cn/mine",
+                    "https://www.kuwo.cn/user/" + enc(uid),
+                    "https://www.kuwo.cn/www/user/playlist"}) {
+                try {
+                    String html = Http.getText(url, h, Http.CLIENT);
+                    ids.addAll(scrapeIds(html,
+                            "playlist_detail/(\\d{3,})|playlistId[\\\"'=: ]+(\\d{3,})|pid[\\\"'=: ]+(\\d{3,})"));
+                    if (ids.size() >= 20) break;
+                } catch (Exception ignored) {}
+            }
+            if (ids.isEmpty()) {
+                return "酷我：" + (nick.isEmpty() ? "账号已登录" : "已登录（" + nick + "）")
+                        + "，账号页未返回歌单；Cookie 已保留，可用于搜索、播放和下载";
+            }
+            int plCount = 0, songCount = 0, n = 0;
+            for (String id : ids) {
+                if (cancelRequested || n++ >= 20) break;
+                try {
+                    String params = "pid=" + enc(id) + "&pn=1&rn=100&httpsStatus=1&reqId=" + enc(reqId())
+                            + "&plat=web_www&from=";
+                    JSONObject o = new JSONObject(Http.getText(
+                            "https://www.kuwo.cn/api/www/playlist/playListInfo?" + params, h, Http.CLIENT));
+                    JSONObject data = o.optJSONObject("data");
+                    if (data == null) continue;
+                    JSONArray arr = data.optJSONArray("musicList");
+                    if (arr == null) continue;
+                    String name = data.optString("name", "酷我歌单 " + id);
+                    List<Track> list = new ArrayList<>();
+                    for (int i = 0; i < arr.length(); i++) {
+                        Track t = kuwoTrack(arr.optJSONObject(i));
+                        if (t != null) list.add(t);
+                    }
+                    if (list.isEmpty()) continue;
+                    songCount += Store.mergeSyncedPlaylist("酷我·" + name, list,
+                            "kuwo:" + id, "酷我", data.optString("img", ""));
+                    plCount++;
+                    if (name.contains("喜欢")) Store.mergeFavorites(list);
+                } catch (Exception ignored) {}
+            }
+            return "酷我：" + (nick.isEmpty() ? "" : "已登录（" + nick + "），")
+                    + "歌单 " + plCount + " 个，曲目 " + songCount + " 首"
+                    + (plCount == 0 ? "（账号歌单接口未返回可同步数据）" : "");
+        } catch (Exception e) {
+            return "酷我：同步失败（" + e.getClass().getSimpleName() + "）";
+        }
+    }
+
     /** 同步全部已登录账号，直接返回同步报告（可在后台线程或 Worker 里调用）。 */
     public static String syncAllNow() {
         return syncAllNow(null);
@@ -331,6 +644,22 @@ public class SyncCenter {
                 rep.append("哔哩哔哩：已关闭同步\n");
             }
         }
+        if (!cancelRequested) {
+            if (Store.syncPlatformEnabled("kugou")) {
+                String kg = syncKugou(wrapped);
+                if (kg != null) rep.append(kg).append("\n");
+            } else {
+                rep.append("酷狗：已关闭同步\n");
+            }
+        }
+        if (!cancelRequested) {
+            if (Store.syncPlatformEnabled("kuwo")) {
+                String kw = syncKuwo(wrapped);
+                if (kw != null) rep.append(kw).append("\n");
+            } else {
+                rep.append("酷我：已关闭同步\n");
+            }
+        }
         if (cancelRequested) rep.append("同步已取消，已完成的部分保留\n");
         if (rep.length() == 0) rep.append("还没有登录任何账号");
         Store.appendSyncLog("同步结束");
@@ -354,10 +683,44 @@ public class SyncCenter {
         return Sources.parseNeteaseTrack(s);
     }
 
+    /** 网易云用户歌单目录：最多 50 页，每页 50 张，按 id 去重。 */
+    private static JSONArray fetchNeteasePlaylists(long uid, Map<String, String> h,
+                                                   StringBuilder warnings) throws Exception {
+        JSONArray out = new JSONArray();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (int page = 0; page < 50; page++) {
+            if (cancelRequested) break;
+            String u = "https://music.163.com/api/user/playlist?uid=" + uid
+                    + "&limit=50&offset=" + (page * 50);
+            JSONObject resp = new JSONObject(Http.getText(u, h, Http.CLIENT));
+            if (resp.optInt("code", 200) != 200) throw new java.io.IOException("平台拒绝读取歌单目录");
+            JSONArray arr = resp.optJSONArray("playlist");
+            if (arr == null) throw new java.io.IOException("缺少歌单目录数据");
+            int before = out.length();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id");
+                if (id.isEmpty() || !seen.add(id)) continue;
+                out.put(o);
+            }
+            boolean more = resp.has("more") ? resp.optBoolean("more", false) : arr.length() >= 50;
+            if (!more) break;
+            if (before == out.length()) {
+                warnings.append("网易云歌单目录返回重复页，已中止；");
+                break;
+            }
+            if (page == 49) warnings.append("网易云歌单目录超过 2500 张，已截断；");
+            try { Thread.sleep(150); } catch (InterruptedException ignored) {}
+        }
+        return out;
+    }
+
     private static String syncNetease(Progress progress) {
         String ck = Sources.COOKIES.get("netease");
         if (ck == null || ck.trim().isEmpty()) return null;
         int plCount = 0, favAdded = 0, histN = 0;
+        StringBuilder warnings = new StringBuilder();
         try {
             if (progress != null) progress.onProgress("正在连接网易云账号…");
             Map<String, String> h = hdr("netease", "https://music.163.com/");
@@ -370,15 +733,16 @@ public class SyncCenter {
             if (neNick != null && !neNick.trim().isEmpty()) Store.setSyncNickname("netease", neNick);
             long uid = account == null ? 0 : account.optLong("id");
             if (uid <= 0) return "网易云：登录已过期，请重新登录";
+            if (Store.rememberSyncAccount("netease", String.valueOf(uid))) {
+                warnings.append("检测到网易云账号变化，已隔离旧账号歌单映射；");
+            }
 
-            // 歌单
+            // 歌单：分页读目录；单张歌单超过 1000 首时不记作完整同步
             try {
-                JSONObject plResp = new JSONObject(Http.getText(
-                        "https://music.163.com/api/user/playlist?uid=" + uid + "&limit=50&offset=0", h));
-                JSONArray pls = plResp.optJSONArray("playlist");
+                JSONArray pls = fetchNeteasePlaylists(uid, h, warnings);
                 if (pls != null) {
-                    int total = Math.min(pls.length(), 20);
-                    for (int i = 0; i < pls.length() && plCount < 20; i++) {
+                    int total = pls.length();
+                    for (int i = 0; i < pls.length(); i++) {
                         if (cancelRequested) break;
                         JSONObject pl = pls.optJSONObject(i);
                         if (pl == null) continue;
@@ -389,21 +753,28 @@ public class SyncCenter {
                         if (updateTime > 0 && updateTime == Store.syncMark(mark)) {
                             Store.registerSyncedPlaylist("网易云·" + name, "netease:" + pid,
                                     "网易云", pl.optString("coverImgUrl", ""));
-                            plCount++;      // 上次同步后未变化的歌单不再重复拉取
+                            plCount++;
                             continue;
                         }
                         if (progress != null) progress.onProgress("正在同步网易云歌单 " + (i + 1) + "/" + total + "：" + name);
                         try {
-                            List<Track> list = Sources.importNeteasePlaylist(String.valueOf(pid), 100);
-                            // 远端曲目 + 本地独有曲目合并，保留用户手动加的歌
+                            List<Track> list = Sources.importNeteasePlaylist(String.valueOf(pid), 1000);
                             Store.mergeSyncedPlaylist("网易云·" + name, list,
                                     "netease:" + pid, "网易云", pl.optString("coverImgUrl", ""));
-                            Store.setSyncMark(mark, updateTime);
+                            if (list.size() >= 1000) {
+                                warnings.append("歌单《").append(name).append("》达到 1000 首上限，未记作完整同步；");
+                            } else {
+                                Store.setSyncMark(mark, updateTime);
+                            }
                             plCount++;
-                        } catch (Exception ignored) {}
+                        } catch (Exception e) {
+                            warnings.append("歌单《").append(name).append("》同步失败；");
+                        }
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                warnings.append("网易云歌单目录读取失败；");
+            }
 
             // 我喜欢的音乐（红心）
             if (cancelRequested) return "网易云：已取消（已完成的歌单保留）";
@@ -463,7 +834,8 @@ public class SyncCenter {
                 histN = hist.size();
             } catch (Exception ignored) {}
 
-            return "网易云：歌单 " + plCount + " 个，新增收藏 " + favAdded + " 首，听歌记录 " + histN + " 条";
+            return "网易云：歌单 " + plCount + " 个，新增收藏 " + favAdded + " 首，听歌记录 " + histN + " 条"
+                    + (warnings.length() > 0 ? "；注意：" + warnings : "");
         } catch (Exception e) {
             return "网易云：同步失败（" + e.getClass().getSimpleName() + "）";
         }
@@ -475,6 +847,7 @@ public class SyncCenter {
         if (ck == null || ck.trim().isEmpty()) return null;
         if (progress != null) progress.onProgress("正在同步哔哩哔哩…");
         Map<String, String> h = hdr("bilibili", "https://www.bilibili.com/");
+        StringBuilder warnings = new StringBuilder();
         try {
             if (cancelRequested) return "B站：已取消";
             JSONObject nav = new JSONObject(Http.getText(
@@ -482,6 +855,9 @@ public class SyncCenter {
             JSONObject data = nav.optJSONObject("data");
             long mid = data == null ? 0 : data.optLong("mid");
             if (mid <= 0) return "B站：登录已过期，请重新登录";
+            if (Store.rememberSyncAccount("bilibili", String.valueOf(mid))) {
+                warnings.append("检测到 B 站账号变化，已隔离旧账号歌单映射；");
+            }
             if (data != null) Store.setSyncNickname("bilibili", data.optString("uname"));
             int plCount = 0, histN = 0;
 
@@ -491,23 +867,26 @@ public class SyncCenter {
                 JSONObject fd = fl.optJSONObject("data");
                 JSONArray folders = fd == null ? null : fd.optJSONArray("list");
                 if (folders != null) {
-                    for (int i = 0; i < folders.length() && plCount < 15; i++) {
+                    for (int i = 0; i < folders.length() && plCount < 2500; i++) {
                         JSONObject f = folders.optJSONObject(i);
                         if (f == null) continue;
                         long fid = f.optLong("id");
                         String title = f.optString("title");
-                        JSONObject items = new JSONObject(Http.getText(
-                                "https://api.bilibili.com/x/v3/fav/resource/list?media_id=" + fid
-                                        + "&pn=1&ps=20&platform=web", h));
-                        JSONObject d = items.optJSONObject("data");
-                        JSONArray medias = d == null ? null : d.optJSONArray("medias");
                         List<Track> list = new ArrayList<>();
-                        if (medias != null) {
+                        java.util.HashSet<String> seen = new java.util.HashSet<>();
+                        for (int page = 1; page <= 50; page++) {
+                            if (cancelRequested) break;
+                            JSONObject items = new JSONObject(Http.getText(
+                                    "https://api.bilibili.com/x/v3/fav/resource/list?media_id=" + fid
+                                            + "&pn=" + page + "&ps=20&platform=web", h, Http.CLIENT));
+                            JSONObject d = items.optJSONObject("data");
+                            JSONArray medias = d == null ? null : d.optJSONArray("medias");
+                            if (medias == null) break;
                             for (int k = 0; k < medias.length(); k++) {
                                 JSONObject m = medias.optJSONObject(k);
                                 if (m == null) continue;
                                 String bv = m.optString("bvid");
-                                if (bv.isEmpty()) continue;
+                                if (bv.isEmpty() || !seen.add(bv)) continue;
                                 Track t = new Track();
                                 t.id = bv;
                                 t.source = "bilibili";
@@ -519,13 +898,20 @@ public class SyncCenter {
                                 t.extra.put("bvid", bv);
                                 list.add(t);
                             }
+                            boolean more = d != null && d.optBoolean("has_more", false);
+                            if (!more) break;
+                            if (page == 50) warnings.append("收藏夹《").append(title).append("》超过 1000 条，已截断；");
+                            try { Thread.sleep(150); } catch (InterruptedException ignored) {}
                         }
                         Store.mergeSyncedPlaylist("B站·" + title, list,
                                 "bilibili:" + fid, "哔哩哔哩", f.optString("cover", ""));
                         plCount++;
                     }
+                    if (folders.length() > 2500) warnings.append("收藏夹超过 2500 个，已截断；");
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                warnings.append("B站收藏夹读取失败；");
+            }
 
             try {
                 JSONObject hist = new JSONObject(Http.getText(
@@ -555,7 +941,8 @@ public class SyncCenter {
                 histN = list.size();
             } catch (Exception ignored) {}
 
-            return "B站：收藏夹 " + plCount + " 个，观看记录 " + histN + " 条";
+            return "B站：收藏夹 " + plCount + " 个，观看记录 " + histN + " 条"
+                    + (warnings.length() > 0 ? "；注意：" + warnings : "");
         } catch (Exception e) {
             return "B站：同步失败（" + e.getClass().getSimpleName() + "）";
         }

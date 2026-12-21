@@ -4,13 +4,13 @@
 
 > 本项目仅供个人学习、技术研究与互操作演示，与任何音乐平台均无关联。仓库不托管任何音乐、歌词或封面内容；请仅访问和使用你有权访问的内容，并遵守所在地区法律与平台条款。详见 [DISCLAIMER.md](DISCLAIMER.md) 与 [COMPLIANCE.md](COMPLIANCE.md)。
 
-![Version](https://img.shields.io/badge/version-1.1.1-2fd3c6)
+![Version](https://img.shields.io/badge/version-1.1.2-2fd3c6)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3ddc84)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 [下载最新版 APK](https://github.com/eSkallagrimsson/yousheng/releases/latest) · [问题反馈](https://github.com/eSkallagrimsson/yousheng/issues)
 
-**当前版本**：v1.1.1（versionCode 3）  
+**当前版本**：v1.1.2（versionCode 4）  
 **包名**：`com.yousheng.app`  
 **系统要求**：Android 7.0（API 24）及以上 · targetSdk 34
 
@@ -35,7 +35,8 @@
 
 ### 播放
 - Media3 ExoPlayer 播放，前台服务 + 媒体通知 + 锁屏控制
-- 播放队列：拖动排序、左滑移除、清空确认、下一首播放、加入队列
+- 播放队列底部面板：拖动排序、左滑移除与撤销、清空撤销、下拉关闭、下一首播放、加入队列
+- 歌词底部面板：当前行跟随、点击关闭、播放切歌后标题与正文同步
 - 倍速 0.75x–2x、睡眠定时、均衡器预设
 - 随机/列表循环/单曲循环、播放状态持久化
 - 歌词：LRC 解析、逐行高亮、点击跳转、手动滚动暂停自动居中、时间偏移
@@ -48,9 +49,10 @@
 ### 资料库
 - 收藏、最近播放、本地音乐扫描
 - 歌单：新建、重命名、删除、添加歌曲、批量移除、随机播放全部、长按拖动排序
-- 下载：后台任务进度、暂停/继续、失败重试、文件大小、文件位置、打开播放、删除文件与记录
+- 下载：后台任务进度、暂停/继续、失败重试、文件大小、文件位置、打开播放、删除文件与记录、8 秒撤销
+- 本地音频导入与歌单 JSON 导入导出（不覆盖已有歌单）
 - 备份与恢复：导出/恢复 JSON
-- 设置：主题（深色/浅色/跟随系统）、音质偏好、同步范围、缓存清理、诊断日志
+- 设置：搜索、主题（深色/浅色/跟随系统）、音质偏好、同步范围、缓存清理、诊断日志
 
 ### 账号与同步
 - WebView 登录：网易云、哔哩哔哩、QQ 音乐、酷狗、酷我、5sing
@@ -84,9 +86,9 @@
 
 ```json
 {
-  "versionCode": 2,
-  "versionName": "1.1.1",
-  "apkUrl": "Yousheng-v1.1.1.apk",
+  "versionCode": 4,
+  "versionName": "1.1.2",
+  "apkUrl": "Yousheng-v1.1.2.apk",
   "sha256": "<64位SHA-256>",
   "changelog": "新增与修复内容"
 }
@@ -120,7 +122,7 @@ APK 输出：`app/build/outputs/apk/debug/app-debug.apk`
 
 ## 隐私与权限
 
-详见 [BUILD-INFO.md](BUILD-INFO.md) 与 [SECURITY.md](SECURITY.md)。
+详见 [BUILD-INFO.md](BUILD-INFO.md)、[SECURITY.md](SECURITY.md) 与 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 - 收藏、历史、歌单、搜索历史、登录 Cookie 保存在设备本地；
 - 诊断日志只在本机，由用户主动分享；

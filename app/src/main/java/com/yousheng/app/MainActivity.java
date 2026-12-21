@@ -48,6 +48,10 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
     private int pageDone = 0, pageTotal = 0;
     private boolean pageAny = false;
     private final java.util.HashSet<String> searchSeen = new java.util.HashSet<>();
+    private android.animation.ObjectAnimator listSkeletonAnim;
+    private static final int REQ_MEDIA = 1001;
+    private static final int REQ_NOTIFY = 1002;
+    private boolean pendingLocalAfterPermission = false;
 
     // 网易云风格三页导航
     private LinearLayout pageList, discoverHeader, pageSearch, hotList, mineGrid, discoverRecent;
@@ -135,8 +139,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         pageMine.setVisibility(View.GONE);
         if (searchBar != null) searchBar.setVisibility(View.VISIBLE);
         statusText.setVisibility(View.VISIBLE);
-        statusText.setOnClickListener(null);
-        statusText.setClickable(false);
+        clearStatusAction();
         tintNav(R.id.navDiscoverIcon, R.id.navDiscoverText, false);
         tintNav(R.id.navSearchIcon, R.id.navSearchText, false);
         tintNav(R.id.navMineIcon, R.id.navMineText, false);
@@ -181,7 +184,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
     private final ServiceConnection conn = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((MusicService.LocalBinder) binder).getService();
-            service.setListener(MainActivity.this);
+            service.addListener(MainActivity.this);
             bound = true;
             refreshNowPlaying();
         }
@@ -264,11 +267,10 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
             List<String> items = new ArrayList<>();
             for (int i = 0; i < h.length(); i++) items.add(h.optString(i));
             items.add("清除搜索历史");
-            new AlertDialog.Builder(this).setTitle("搜索历史")
-                    .setItems(items.toArray(new String[0]), (d, which) -> {
-                        if (which == items.size() - 1) Store.clearSearchHistory();
-                        else { searchInput.setText(items.get(which)); doSearch(); }
-                    }).show();
+            OptionSheet.show(this, "搜索历史", items, -1, which -> {
+                if (which == items.size() - 1) Store.clearSearchHistory();
+                else { searchInput.setText(items.get(which)); doSearch(); }
+            });
             return true;
         });
 
@@ -307,6 +309,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         findViewById(R.id.navDiscover).setOnClickListener(v -> { backStack.clear(); showPage("discover"); });
         findViewById(R.id.navSearch).setOnClickListener(v -> { backStack.clear(); showPage("search"); });
         findViewById(R.id.navMine).setOnClickListener(v -> { backStack.clear(); showPage("mine"); });
+        findViewById(R.id.shelfRefresh).setOnClickListener(v -> preloadShelfCards(true));
         android.content.SharedPreferences uiPrefs = getSharedPreferences("yousheng", MODE_PRIVATE);
         String savedKw = uiPrefs.getString("ui_last_keyword", "");
         if (!savedKw.isEmpty()) searchInput.setText(savedKw);
@@ -322,8 +325,21 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
             }
         });
         findViewById(R.id.nextBtn).setOnClickListener(v -> { if (service != null) service.next(); });
-        findViewById(R.id.bottomClick).setOnClickListener(v ->
-                startActivity(new Intent(this, PlayerActivity.class)));
+        android.view.View.OnClickListener openPlayer = v -> {
+            Intent player = new Intent(this, PlayerActivity.class);
+            android.view.View cover = findViewById(R.id.npCover);
+            if (cover != null) {
+                androidx.core.app.ActivityOptionsCompat options =
+                        androidx.core.app.ActivityOptionsCompat.makeSceneTransitionAnimation(
+                                this, cover, "playerCover");
+                startActivity(player, options.toBundle());
+            } else {
+                startActivity(player);
+            }
+        };
+        findViewById(R.id.bottomClick).setOnClickListener(openPlayer);
+        android.view.View miniCover = findViewById(R.id.npCover);
+        if (miniCover != null) miniCover.setOnClickListener(openPlayer);
 
         Intent svc = new Intent(this, MusicService.class);
         bindService(svc, conn, Context.BIND_AUTO_CREATE);
@@ -374,14 +390,76 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                 .show();
     }
 
+    private String mediaPermission() {
+        return android.os.Build.VERSION.SDK_INT >= 33
+                ? android.Manifest.permission.READ_MEDIA_AUDIO
+                : android.Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
+    private boolean hasMediaPermission() {
+        return checkSelfPermission(mediaPermission()) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
     private void requestRuntimePermissions() {
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String[]{
-                    android.Manifest.permission.READ_MEDIA_AUDIO,
-                    android.Manifest.permission.POST_NOTIFICATIONS}, 1);
-        } else {
-            requestPermissions(new String[]{
-                    android.Manifest.permission.READ_EXTERNAL_STORAGE}, 1);
+        if (!hasMediaPermission()) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(new String[]{android.Manifest.permission.READ_MEDIA_AUDIO}, REQ_MEDIA);
+            } else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_MEDIA);
+            } else {
+                requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_MEDIA);
+            }
+            return;
+        }
+        requestNotificationPermission();
+    }
+
+    private void requestNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+        }
+    }
+
+    private void showPermissionDenied(String what) {
+        new AlertDialog.Builder(this)
+                .setTitle(what + "权限未开启")
+                .setMessage("部分功能暂时不可用。可以在系统设置中为「由声」开启权限后返回继续使用。")
+                .setPositiveButton("去设置", (d, w) -> {
+                    try {
+                        startActivity(new android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) {
+                        try {
+                            startActivity(new android.content.Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_SETTINGS));
+                        } catch (Exception ignored) {}
+                    }
+                })
+                .setNegativeButton("暂不", null)
+                .show();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (requestCode == REQ_MEDIA) {
+            if (granted) {
+                requestNotificationPermission();
+                if (pendingLocalAfterPermission) {
+                    pendingLocalAfterPermission = false;
+                    showLocal();
+                }
+            } else {
+                pendingLocalAfterPermission = false;
+                showPermissionDenied("读取音频");
+            }
+        } else if (requestCode == REQ_NOTIFY) {
+            if (!granted) Toast.makeText(this, "通知权限未开启，播放和下载通知可能不会显示", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -423,7 +501,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                     TextView pn = findViewById(R.id.profileName);
                     if (pn != null) pn.setText(nick);
                     TextView pa = findViewById(R.id.profileAvatar);
-                    if (pa != null) pa.setText(nick.trim().isEmpty() ? "由" : nick.trim().substring(0, 1).toUpperCase());
+                    if (pa != null) pa.setText(nick.trim().isEmpty() ? "由" : nick.trim().substring(0, 1).toUpperCase(java.util.Locale.ROOT));
                 }).setNegativeButton("取消", null).show();
     }
 
@@ -481,36 +559,141 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         } else {
             act.setOnClickListener(null);
         }
+        renderSearchFilterChips(show);
+    }
+
+    private void addFilterChip(LinearLayout box, String text, Runnable onClick) {
+        float den = getResources().getDisplayMetrics().density;
+        TextView chip = new TextView(this);
+        chip.setText(text);
+        chip.setTextColor(Ui.color(this, R.color.accent));
+        chip.setTextSize(12);
+        chip.setSingleLine(true);
+        chip.setPadding((int) (10 * den), (int) (6 * den), (int) (10 * den), (int) (6 * den));
+        chip.setBackgroundResource(R.drawable.bg_chip);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = (int) (6 * den);
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> onClick.run());
+        box.addView(chip);
+    }
+
+    private void renderSearchFilterChips(boolean show) {
+        View scroll = findViewById(R.id.searchFilterChipScroll);
+        LinearLayout box = findViewById(R.id.searchFilterChips);
+        if (scroll == null || box == null) return;
+        box.removeAllViews();
+        if (!show || isDefaultSearchView()) {
+            scroll.setVisibility(View.GONE);
+            return;
+        }
+        scroll.setVisibility(View.VISIBLE);
+        if (!searchFilterSource.isEmpty()) {
+            addFilterChip(box, "来源：" + Ui.sourceName(searchFilterSource) + " ×", () -> {
+                searchFilterSource = "";
+                applySearchView(true);
+            });
+        }
+        if (searchFilterDur != 0) {
+            addFilterChip(box, searchDurLabel() + " ×", () -> {
+                searchFilterDur = 0;
+                applySearchView(true);
+            });
+        }
+        if (searchSort != 0) {
+            addFilterChip(box, "排序：" + searchSortLabel() + " ×", () -> {
+                searchSort = 0;
+                applySearchView(true);
+            });
+        }
+        addFilterChip(box, "清除筛选", () -> {
+            searchFilterSource = "";
+            searchFilterDur = 0;
+            searchSort = 0;
+            applySearchView(true);
+        });
+    }
+
+    private int dp(float v) {
+        return Math.round(getResources().getDisplayMetrics().density * v);
+    }
+
+    private void showListSkeleton(boolean show) {
+        View sk = findViewById(R.id.listSkeleton);
+        View rv = findViewById(R.id.list);
+        if (sk == null || rv == null) return;
+        if (show) {
+            if (sk instanceof LinearLayout && ((LinearLayout) sk).getChildCount() == 0) {
+                LinearLayout box = (LinearLayout) sk;
+                for (int i = 0; i < 6; i++) {
+                    box.addView(getLayoutInflater().inflate(R.layout.item_skeleton_row, box, false));
+                }
+            }
+            rv.setVisibility(View.GONE);
+            sk.setVisibility(View.VISIBLE);
+            if (listSkeletonAnim == null) {
+                listSkeletonAnim = android.animation.ObjectAnimator.ofFloat(sk, "alpha", 1f, 0.42f);
+                listSkeletonAnim.setDuration(700);
+                listSkeletonAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                listSkeletonAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            }
+            if (!listSkeletonAnim.isStarted()) listSkeletonAnim.start();
+        } else {
+            if (listSkeletonAnim != null) listSkeletonAnim.cancel();
+            sk.setAlpha(1f);
+            sk.setVisibility(View.GONE);
+            rv.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void clearStatusAction() {
+        if (statusText == null) return;
+        statusText.setBackground(null);
+        statusText.setGravity(android.view.Gravity.START);
+        statusText.setPadding(dp(18), 0, dp(18), dp(4));
+        statusText.setClickable(false);
+        statusText.setOnClickListener(null);
+        statusText.setTextColor(Ui.color(this, R.color.text_dim));
+    }
+
+    private void setStatusAction(CharSequence text, Runnable action) {
+        if (statusText == null) return;
+        statusText.setText(text);
+        statusText.setTextColor(Ui.accentForCurrent(this));
+        statusText.setGravity(android.view.Gravity.CENTER);
+        statusText.setPadding(dp(18), dp(10), dp(18), dp(10));
+        statusText.setBackgroundResource(R.drawable.bg_chip);
+        statusText.setClickable(true);
+        statusText.setOnClickListener(v -> action.run());
+    }
+
+    private void setStatusNormal(CharSequence text) {
+        if (statusText == null) return;
+        statusText.setText(text);
+        clearStatusAction();
     }
 
     private void applySearchView(boolean resetScroll) {
-        List<Track> view = new ArrayList<>();
-        for (Track t : searchFull) {
-            if (t == null) continue;
-            if (!searchFilterSource.isEmpty() && !searchFilterSource.equals(t.source)) continue;
-            int d = t.duration;
-            if (searchFilterDur == 1 && !(d > 0 && d < 180)) continue;
-            if (searchFilterDur == 2 && !(d >= 180 && d <= 360)) continue;
-            if (searchFilterDur == 3 && !(d > 360)) continue;
-            view.add(t);
-        }
-        if (searchSort == 1) {
-            view.sort((a, b) -> String.valueOf(a.title).compareToIgnoreCase(String.valueOf(b.title)));
-        } else if (searchSort == 2) {
-            view.sort((a, b) -> Integer.compare(a.duration, b.duration));
-        } else if (searchSort == 3) {
-            view.sort((a, b) -> Integer.compare(b.duration, a.duration));
-        } else if (searchSort == 4) {
-            view.sort((a, b) -> Ui.sourceName(a.source).compareTo(Ui.sourceName(b.source)));
-        }
+        List<Track> view = SearchFilters.apply(searchFull, searchFilterSource, searchFilterDur,
+                searchSort, Ui::sourceName);
         currentList.clear();
         currentList.addAll(view);
         adapter.setData(currentList);
         if (resetScroll && list != null) list.scrollToPosition(0);
         updateListAction();
         if (!isDefaultSearchView() && statusText != null && "search".equals(tab) && activeSearch == null) {
-            statusText.setText("筛选后显示 " + currentList.size() + " / " + searchFull.size()
-                    + " 首 · 点右上角调整");
+            if (currentList.isEmpty() && !searchFull.isEmpty()) {
+                setStatusAction("没有符合筛选的结果 · 点击清除筛选", () -> {
+                    searchFilterSource = "";
+                    searchFilterDur = 0;
+                    searchSort = 0;
+                    applySearchView(true);
+                });
+            } else if (!currentList.isEmpty()) {
+                setStatusNormal("筛选后显示 " + currentList.size() + " / " + searchFull.size()
+                        + " 首 · 点右上角调整");
+            }
         }
     }
 
@@ -520,7 +703,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                 "时长：" + searchDurLabel(),
                 "排序：" + searchSortLabel(),
                 "重置筛选"};
-        new AlertDialog.Builder(this).setTitle("筛选与排序").setItems(items, (d, which) -> {
+        OptionSheet.show(this, "筛选与排序", java.util.Arrays.asList(items), -1, which -> {
             if (which == 0) pickSearchSource();
             else if (which == 1) pickSearchDuration();
             else if (which == 2) pickSearchSort();
@@ -528,7 +711,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                 searchFilterSource = ""; searchFilterDur = 0; searchSort = 0;
                 applySearchView(true);
             }
-        }).show();
+        });
     }
 
     private void pickSearchSource() {
@@ -537,26 +720,29 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         final String[] labels = new String[keys.size() + 1];
         labels[0] = "全部来源";
         for (int i = 0; i < keys.size(); i++) labels[i + 1] = Ui.sourceName(keys.get(i));
-        new AlertDialog.Builder(this).setTitle("按来源筛选").setItems(labels, (d, which) -> {
+        int sel = searchFilterSource.isEmpty() ? 0 : keys.indexOf(searchFilterSource) + 1;
+        OptionSheet.show(this, "按来源筛选", java.util.Arrays.asList(labels), sel, which -> {
             searchFilterSource = which == 0 ? "" : keys.get(which - 1);
             applySearchView(true);
-        }).show();
+        });
     }
 
     private void pickSearchDuration() {
-        new AlertDialog.Builder(this).setTitle("按时长筛选")
-                .setItems(new String[]{"全部时长", "3 分钟以内", "3–6 分钟", "6 分钟以上"}, (d, which) -> {
+        OptionSheet.show(this, "按时长筛选",
+                java.util.Arrays.asList("全部时长", "3 分钟以内", "3–6 分钟", "6 分钟以上"),
+                searchFilterDur, which -> {
                     searchFilterDur = which;
                     applySearchView(true);
-                }).show();
+                });
     }
 
     private void pickSearchSort() {
-        new AlertDialog.Builder(this).setTitle("排序方式")
-                .setItems(new String[]{"相关度（原始顺序）", "标题", "时长从短到长", "时长从长到短", "来源"}, (d, which) -> {
+        OptionSheet.show(this, "排序方式",
+                java.util.Arrays.asList("相关度（原始顺序）", "标题", "时长从短到长", "时长从长到短", "来源"),
+                searchSort, which -> {
                     searchSort = which;
                     applySearchView(true);
-                }).show();
+                });
     }
 
     private void doSearch() {
@@ -581,9 +767,11 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         tintNav(R.id.navSearchIcon, R.id.navSearchText, true);
         currentList.clear();
         adapter.setData(currentList);
+        showListSkeleton(true);
         final int seq = ++searchSeq;
         final List<String> keys = Store.enabledSources();
         searchTotal = Sources.countTargets(keys);
+        clearStatusAction();
         statusText.setClickable(true);
         statusText.setOnClickListener(v -> cancelSearchByUser());
         statusText.setText("正在搜索… 点此取消");
@@ -610,6 +798,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                             } else {
                                 applySearchView(false);
                             }
+                            showListSkeleton(false);
                         }
                     }
                     if (activeSearch != null) {
@@ -622,17 +811,16 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                 runOnUiThread(() -> {
                     if (seq != searchSeq) return;
                     activeSearch = null;
+                    showListSkeleton(false);
                     statusText.setOnClickListener(null);
                     statusText.setClickable(false);
                     tintNav(R.id.navSearchIcon, R.id.navSearchText, true);
                     if (searchFull.isEmpty()) {
-                        statusText.setText((searchFailCount > 0
+                        setStatusAction((searchFailCount > 0
                                 ? "没有找到结果，部分音源失败（" + searchFailCount + "）" : "没有找到结果")
-                                + " · 点击重试");
-                        statusText.setClickable(true);
-                        statusText.setOnClickListener(v -> doSearch());
+                                + " · 点击重试", () -> doSearch());
                     } else {
-                        statusText.setText("找到 " + searchFull.size() + " 首（" + searchOkCount + "/"
+                        setStatusNormal("找到 " + searchFull.size() + " 首（" + searchOkCount + "/"
                                 + searchTotal + " 个源返回"
                                 + (searchFailCount > 0 ? "，" + searchFailCount + " 个失败" : "") + "）");
                     }
@@ -686,6 +874,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                             } else {
                                 applySearchView(false);
                             }
+                            showListSkeleton(false);
                         }
                     }
                     if (activeSearch != null && "search".equals(tab)) {
@@ -702,7 +891,11 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                     statusText.setOnClickListener(null);
                     statusText.setClickable(false);
                     page = next;
-                    if (!pageAny) {
+                    if (searchFull.isEmpty() && searchFailCount > 0) {
+                        statusText.setText("没有找到结果，部分音源请求失败 · 点此重试");
+                        statusText.setClickable(true);
+                        statusText.setOnClickListener(v -> doSearch());
+                    } else if (!pageAny) {
                         hasMore = false;
                         statusText.setText("没有更多了（共 " + searchFull.size() + " 首）");
                     } else {
@@ -725,19 +918,23 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         currentList.clear();
         adapter.setData(currentList);
         statusText.setText("正在加载收藏…");
+        showListSkeleton(true);
         new Thread(() -> {
             JSONArray a = Store.favorites();
             final List<Track> out = new ArrayList<>();
             for (int i = 0; i < a.length(); i++) out.add(Track.fromJson(a.optJSONObject(i)));
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || !"favorites".equals(tab)) return;
+                showListSkeleton(false);
                 currentList.clear();
                 currentList.addAll(out);
                 showList(currentList);
+                clearStatusAction();
                 if (out.isEmpty()) {
-                    statusText.setText("还没有收藏 · 点这里去发现歌曲");
-                    statusText.setClickable(true);
-                    statusText.setOnClickListener(v -> { backStack.clear(); showPage("discover"); });
+                    setStatusAction("还没有收藏 · 点这里去发现歌曲", () -> {
+                        backStack.clear();
+                        showPage("discover");
+                    });
                 } else {
                     statusText.setText("我喜欢的音乐 · " + out.size() + " 首");
                 }
@@ -751,19 +948,23 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         currentList.clear();
         adapter.setData(currentList);
         statusText.setText("正在加载最近播放…");
+        showListSkeleton(true);
         new Thread(() -> {
             JSONArray a = Store.history();
             final List<Track> out = new ArrayList<>();
             for (int i = 0; i < a.length(); i++) out.add(Track.fromJson(a.optJSONObject(i)));
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || !"history".equals(tab)) return;
+                showListSkeleton(false);
                 currentList.clear();
                 currentList.addAll(out);
                 showList(currentList);
+                clearStatusAction();
                 if (out.isEmpty()) {
-                    statusText.setText("还没有播放记录 · 点这里去发现歌曲");
-                    statusText.setClickable(true);
-                    statusText.setOnClickListener(v -> { backStack.clear(); showPage("discover"); });
+                    setStatusAction("还没有播放记录 · 点这里去发现歌曲", () -> {
+                        backStack.clear();
+                        showPage("discover");
+                    });
                 } else {
                     statusText.setText("最近播放 · " + out.size() + " 首");
                 }
@@ -772,6 +973,19 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
     }
 
     private void showLocal() {
+        if (!hasMediaPermission()) {
+            pendingLocalAfterPermission = true;
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(new String[]{android.Manifest.permission.READ_MEDIA_AUDIO}, REQ_MEDIA);
+            } else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_MEDIA);
+            } else {
+                // Android 8/9 写公共下载目录还需要存储写权限，与读取一起请求。
+                requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_MEDIA);
+            }
+            return;
+        }
         statusText.setText("扫描本地音乐…");
         new Thread(() -> {
             List<Track> out = LocalMusic.scan(this);
@@ -862,44 +1076,47 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
     // ------------------------------------------------------------ 菜单/设置
     private void showTrackMenu(Track t) {
         final List<Track> alts = searchSources.get(Sources.mergeKey(t));
-        final List<String> items = new ArrayList<>();
-        items.add("下一首播放"); items.add("加入播放队列"); items.add("查看歌手");
-        items.add("收藏 / 取消收藏"); items.add("加入歌单"); items.add("下载到本地");
-        if (alts != null && alts.size() > 1) items.add("切换音源（" + alts.size() + " 个源）");
-        new AlertDialog.Builder(this)
-                .setTitle(t.title)
-                .setItems(items.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) {
-                        if (service != null) {
-                            service.playNext(t);
-                            Toast.makeText(this, "下一首播放", Toast.LENGTH_SHORT).show();
-                        }
-                    } else if (which == 1) {
-                        if (service != null) {
-                            service.addToQueue(t);
-                            Toast.makeText(this, "已加入播放队列", Toast.LENGTH_SHORT).show();
-                        }
-                    } else if (which == 2) {
-                        if (t.artist != null && !t.artist.trim().isEmpty()) doQuickSearch(t.artist);
-                        else Toast.makeText(this, "没有歌手信息", Toast.LENGTH_SHORT).show();
-                    } else if (which == 3) {
-                        boolean on = Store.toggleFavorite(t);
-                        Toast.makeText(this, on ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
-                        if (!on) UndoBar.show(this, "已取消收藏", () -> Store.toggleFavorite(t));
-                    } else if (which == 4) {
-                        addToPlaylist(t);
-                    } else if (which == 5) {
-                        Downloader.enqueue(this, t);
-                        Toast.makeText(this, "已加入后台下载队列，可在「下载管理」查看进度", Toast.LENGTH_LONG).show();
-                    } else if (which == 6 && alts != null) {
-                        final List<String> labels = new ArrayList<>();
-                        for (Track a : alts) labels.add(Ui.sourceName(a.source));
-                        OptionSheet.show(this, "选择音源", labels, -1, idx -> {
-                            if (idx >= 0 && idx < alts.size()) switchToSource(t, alts.get(idx));
-                        });
-                    }
-                })
-                .show();
+        final List<OptionSheet.Item> items = new ArrayList<>();
+        items.add(new OptionSheet.Item("下一首播放", "插入到当前歌曲之后", R.drawable.ic_play));
+        items.add(new OptionSheet.Item("加入播放队列", "添加到队列末尾", R.drawable.ic_playlist));
+        items.add(new OptionSheet.Item("查看歌手", "搜索该歌手的其他歌曲", R.drawable.ic_search));
+        items.add(new OptionSheet.Item("收藏 / 取消收藏", "在「我喜欢的音乐」中管理", R.drawable.ic_heart));
+        items.add(new OptionSheet.Item("加入歌单", "添加到已有歌单或新建歌单", R.drawable.ic_playlist));
+        items.add(new OptionSheet.Item("下载到本地", "后台下载，可在下载管理查看", R.drawable.ic_download));
+        if (alts != null && alts.size() > 1) {
+            items.add(new OptionSheet.Item("切换音源", "当前找到 " + alts.size() + " 个来源", R.drawable.ic_source));
+        }
+        OptionSheet.showRich(this, t.title, t.artist, items, -1, which -> {
+            if (which == 0) {
+                if (service != null) {
+                    service.playNext(t);
+                    Toast.makeText(this, "下一首播放", Toast.LENGTH_SHORT).show();
+                }
+            } else if (which == 1) {
+                if (service != null) {
+                    service.addToQueue(t);
+                    Toast.makeText(this, "已加入播放队列", Toast.LENGTH_SHORT).show();
+                }
+            } else if (which == 2) {
+                if (t.artist != null && !t.artist.trim().isEmpty()) doQuickSearch(t.artist);
+                else Toast.makeText(this, "没有歌手信息", Toast.LENGTH_SHORT).show();
+            } else if (which == 3) {
+                boolean on = Store.toggleFavorite(t);
+                Toast.makeText(this, on ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
+                if (!on) UndoBar.show(this, "已取消收藏", () -> Store.toggleFavorite(t));
+            } else if (which == 4) {
+                addToPlaylist(t);
+            } else if (which == 5) {
+                Downloader.enqueue(this, t);
+                Toast.makeText(this, "已加入后台下载队列，可在「下载管理」查看进度", Toast.LENGTH_LONG).show();
+            } else if (which == 6 && alts != null) {
+                final List<String> labels = new ArrayList<>();
+                for (Track a : alts) labels.add(Ui.sourceName(a.source));
+                OptionSheet.show(this, "选择音源", labels, -1, idx -> {
+                    if (idx >= 0 && idx < alts.size()) switchToSource(t, alts.get(idx));
+                });
+            }
+        });
     }
 
     private void switchToSource(Track original, Track alt) {
@@ -925,24 +1142,21 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
             names.add(o.optString("name"));
         }
         names.add("＋ 新建歌单");
-        new AlertDialog.Builder(this)
-                .setTitle("加入歌单")
-                .setItems(names.toArray(new String[0]), (d, which) -> {
-                    if (which == ids.size()) {
-                        EditText e = new EditText(this);
-                        new AlertDialog.Builder(this).setTitle("新建歌单").setView(e)
-                                .setPositiveButton("确定", (dd, w) -> {
-                                    String name = e.getText().toString().trim();
-                                    if (name.isEmpty()) return;
-                                    int id = Store.createPlaylist(name);
-                                    Store.addToPlaylist(id, t);
-                                }).show();
-                    } else {
-                        boolean ok = Store.addToPlaylist(ids.get(which), t);
-                        Toast.makeText(this, ok ? "已加入" : "已在歌单里", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .show();
+        OptionSheet.show(this, "加入歌单", names, -1, which -> {
+            if (which == ids.size()) {
+                EditText e = new EditText(this);
+                new AlertDialog.Builder(this).setTitle("新建歌单").setView(e)
+                        .setPositiveButton("确定", (dd, w) -> {
+                            String name = e.getText().toString().trim();
+                            if (name.isEmpty()) return;
+                            int id = Store.createPlaylist(name);
+                            Store.addToPlaylist(id, t);
+                        }).show();
+            } else {
+                boolean ok = Store.addToPlaylist(ids.get(which), t);
+                Toast.makeText(this, ok ? "已加入" : "已在歌单里", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private void retintNav() {
@@ -959,7 +1173,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                 (src ? "☑ " : "☐ ") + "歌曲列表显示来源",
                 "清除搜索历史"
         };
-        new AlertDialog.Builder(this).setTitle("设置").setItems(items, (d, which) -> {
+        OptionSheet.show(this, "设置", java.util.Arrays.asList(items), -1, which -> {
             if (which == 0) {
                 Ui.setColorBySource(this, !color);
                 retintNav();
@@ -973,7 +1187,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                 Store.clearSearchHistory();
                 Toast.makeText(this, "已清除搜索历史", Toast.LENGTH_SHORT).show();
             }
-        }).show();
+        });
     }
 
     private void showSourceDialog() {
@@ -984,26 +1198,14 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
             names[i] = Sources.SOURCES.get(i).name;
             checked[i] = enabled.contains(Sources.SOURCES.get(i).key);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("选择音源")
-                .setMultiChoiceItems(names, checked, (d, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton("确定", (d, w) -> {
-                    List<String> keys = new ArrayList<>();
-                    for (int i = 0; i < checked.length; i++) {
-                        if (checked[i]) keys.add(Sources.SOURCES.get(i).key);
-                    }
-                    Store.setEnabledSources(keys);
-                    statusText.setText("已启用 " + keys.size() + " 个源");
-                })
-                .setNeutralButton("测速", (d, w) -> {
-                    List<String> ks = new ArrayList<>();
-                    for (int i = 0; i < checked.length; i++) {
-                        if (checked[i]) ks.add(Sources.SOURCES.get(i).key);
-                    }
-                    testSources(ks);
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        OptionSheet.showMulti(this, "选择音源", names, checked, arr -> {
+            List<String> keys = new ArrayList<>();
+            for (int i = 0; i < arr.length; i++) {
+                if (arr[i]) keys.add(Sources.SOURCES.get(i).key);
+            }
+            Store.setEnabledSources(keys);
+            statusText.setText("已启用 " + keys.size() + " 个源");
+        });
     }
 
     /** 逐个音源做一次搜索并计时 */
@@ -1101,6 +1303,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
     // ------------------------------------------------------------ 网易云风格导航
     private void showPage(String p) {
         cancelActiveSearch();
+        showListSkeleton(false);
         chartSeq++;
         if ("discover".equals(currentPage) && pageDiscover instanceof android.widget.ScrollView) {
             discoverScrollY = ((android.widget.ScrollView) pageDiscover).getScrollY();
@@ -1163,6 +1366,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         if (backStack.size() >= 12) backStack.removeLast();
         backStack.push(captureScreen());
         cancelActiveSearch();
+        showListSkeleton(false);
         chartSeq++;
         pageDiscover.setVisibility(View.GONE);
         pageList.setVisibility(View.VISIBLE);
@@ -1170,8 +1374,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         pageMine.setVisibility(View.GONE);
         if (searchBar != null) searchBar.setVisibility(View.VISIBLE);
         statusText.setVisibility(View.VISIBLE);
-        statusText.setOnClickListener(null);
-        statusText.setClickable(false);
+        clearStatusAction();
         statusText.setText("");
         ((TextView) findViewById(R.id.listTitle)).setText(title);
         View listAction = findViewById(R.id.listAction);
@@ -1199,7 +1402,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         }).start();
         loadTodayPicks();
         loadCharts();
-        preloadShelfCards();
+        preloadShelfCards(false);
     }
 
     private Sources.PlaylistInfo loadShelfCache(android.content.SharedPreferences sp, String keyword) {
@@ -1250,22 +1453,25 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         }
     }
 
-    private void preloadShelfCards() {
+    private void preloadShelfCards(boolean force) {
         final android.content.SharedPreferences sp = getSharedPreferences("yousheng", MODE_PRIVATE);
         for (int i = 0; i < SHELF_KEYWORDS.length && i < SHELF_CARD_IDS.length; i++) {
             final String kw = SHELF_KEYWORDS[i];
             final int cardId = SHELF_CARD_IDS[i];
-            Sources.PlaylistInfo cached = loadShelfCache(sp, kw);
-            if (cached != null) {
-                setShelfLoading(cardId, false);
-                updateShelfCard(cardId, cached);
-                continue;
+            if (!force) {
+                Sources.PlaylistInfo cached = loadShelfCache(sp, kw);
+                if (cached != null) {
+                    setShelfLoading(cardId, false);
+                    updateShelfCard(cardId, cached);
+                    continue;
+                }
             }
             if (!shelfFetching.add(kw)) continue;
             setShelfLoading(cardId, true);
+            final int offset = force ? 1 + new java.util.Random().nextInt(12) : 0;
             new Thread(() -> {
                 Sources.PlaylistInfo info = null;
-                try { info = Sources.searchPlaylist(kw); } catch (Throwable ignored) {}
+                try { info = Sources.searchPlaylist(kw, offset); } catch (Throwable ignored) {}
                 final Sources.PlaylistInfo fin = info;
                 runOnUiThread(() -> {
                     shelfFetching.remove(kw);
@@ -1383,22 +1589,37 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         if (cardId == 0 || info == null) return;
         View card = findViewById(cardId);
         if (!(card instanceof LinearLayout) || ((LinearLayout) card).getChildCount() == 0) return;
-        View child = ((LinearLayout) card).getChildAt(0);
+        LinearLayout ll = (LinearLayout) card;
+        View child = ll.getChildAt(0);
         if (child instanceof TextView) {
             String title = info.name == null || info.name.isEmpty() ? "精选歌单" : info.name;
-            if (title.length() > 8) title = title.substring(0, 8) + "…";
             long pc = info.playCount;
             String plays;
             if (pc >= 100000000L) plays = String.format(java.util.Locale.US, "%.1f亿", pc / 100000000.0);
             else if (pc >= 10000L) plays = String.format(java.util.Locale.US, "%.1f万", pc / 10000.0);
             else plays = String.valueOf(pc);
-            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-            sb.append(title).append("\n");
-            int st = sb.length();
-            sb.append(plays).append(" 播放");
-            sb.setSpan(new android.text.style.RelativeSizeSpan(0.66f), st, sb.length(),
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            ((TextView) child).setText(sb);
+            TextView titleView = (TextView) child;
+            titleView.setText(title);
+            titleView.setMaxLines(2);
+            titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            titleView.setTextSize(14.5f);
+            titleView.setLineSpacing(2f, 1f);
+            TextView meta;
+            if (ll.getChildCount() > 1 && ll.getChildAt(1) instanceof TextView) {
+                meta = (TextView) ll.getChildAt(1);
+            } else {
+                meta = new TextView(this);
+                meta.setTextSize(10.5f);
+                meta.setSingleLine(true);
+                meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                meta.setTextColor(0xE6FFFFFF);
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                mlp.topMargin = Math.round(3 * getResources().getDisplayMetrics().density);
+                meta.setLayoutParams(mlp);
+                ll.addView(meta);
+            }
+            meta.setText((info.trackCount > 0 ? info.trackCount + "首 · " : "") + plays);
         }
         if (info.cover != null && !info.cover.isEmpty()) {
             int radius = Math.round(14 * getResources().getDisplayMetrics().density);
@@ -1555,7 +1776,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                 if (pn != null) pn.setText(nick);
                 TextView pa = findViewById(R.id.profileAvatar);
                 if (pa != null) {
-                    String first = nick.trim().isEmpty() ? "由" : nick.trim().substring(0, 1).toUpperCase();
+                    String first = nick.trim().isEmpty() ? "由" : nick.trim().substring(0, 1).toUpperCase(java.util.Locale.ROOT);
                     pa.setText(first);
                 }
                 if (mineEntries == null) return;
@@ -1592,7 +1813,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                     badge.setBackgroundResource(R.drawable.bg_avatar);
                     badge.setTextColor(0xFFFFFFFF);
                     badge.setTextSize(13);
-                    badge.setText(nm.isEmpty() ? "♪" : nm.substring(0, 1).toUpperCase());
+                    badge.setText(nm.isEmpty() ? "♪" : nm.substring(0, 1).toUpperCase(java.util.Locale.ROOT));
                     row.addView(badge);
                     TextView tv = new TextView(this);
                     tv.setText(nm + "  ·  " + n + " 首");
@@ -1652,7 +1873,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
     /** 备份与恢复 */
     private void showBackupDialog() {
         String[] items = {"导出备份到文件", "从备份文件恢复"};
-        new AlertDialog.Builder(this).setTitle("备份与恢复").setItems(items, (d, which) -> {
+        OptionSheet.show(this, "备份与恢复", java.util.Arrays.asList(items), -1, which -> {
             final java.io.File dir = new java.io.File(getExternalFilesDir(null), "backup");
             if (!dir.exists()) dir.mkdirs();
             final java.io.File f = new java.io.File(dir, "yousheng_backup.json");
@@ -1690,7 +1911,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                     }
                 }
             }).start();
-        }).show();
+        });
     }
 
     private void doQuickSearch(String kw) {
@@ -1901,11 +2122,12 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
         UpdateManager.maybeInstallPending(this);
         UpdateManager.autoCheck(this);
         updateSearchHint();
-        if (service != null) service.setListener(this);
+        if (service != null) service.addListener(this);
         npHandler.removeCallbacks(npTick);
         npHandler.post(npTick);
         retintNav();
         if (adapter != null) adapter.notifyDataSetChanged();
+        if ("mine".equals(currentPage)) refreshMine();
     }
 
     @Override public void onTrackChanged(Track t) {
@@ -1939,6 +2161,7 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
 
     @Override protected void onDestroy() {
         cancelActiveSearch();
+        if (service != null) service.removeListener(this);
         if (bound) { unbindService(conn); bound = false; }
         super.onDestroy();
     }
@@ -1957,28 +2180,27 @@ public class MainActivity extends AppCompatActivity implements MusicService.List
                 "立即同步全部账号",
                 "清除全部登录状态"
         };
-        new AlertDialog.Builder(this)
-                .setTitle("账号与同步")
-                .setItems(items, (d, which) -> {
-                    if (which < SYNC_SOURCES.length) {
-                        Intent i = new Intent(this, LoginActivity.class);
-                        i.putExtra(LoginActivity.EXTRA_SOURCE, SYNC_SOURCES[which]);
-                        startActivityForResult(i, 99);
-                    } else if (which == SYNC_SOURCES.length) {
-                        doSync();
-                    } else {
-                        JSONObject c = Store.cookies();
-                        java.util.Iterator<String> it = c.keys();
-                        while (it.hasNext()) {
-                            String k = it.next();
-                            Sources.COOKIES.remove(k);
-                        }
-                        Store.setCookies(new JSONObject());
-                        LoginActivity.clearWebSession();
-                        statusText.setText("已清除登录状态");
-                    }
-                })
-                .show();
+        OptionSheet.show(this, "账号与同步", java.util.Arrays.asList(items), -1, which -> {
+            if (which < SYNC_SOURCES.length) {
+                Intent i = new Intent(this, LoginActivity.class);
+                i.putExtra(LoginActivity.EXTRA_SOURCE, SYNC_SOURCES[which]);
+                startActivityForResult(i, 99);
+            } else if (which == SYNC_SOURCES.length) {
+                doSync();
+            } else {
+                JSONObject c = Store.cookies();
+                java.util.Iterator<String> it = c.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    Sources.COOKIES.remove(k);
+                }
+                SyncCenter.cancelSync();
+                Store.setCookies(new JSONObject());
+                Store.clearAllSyncState();
+                LoginActivity.clearWebSession();
+                statusText.setText("已清除登录状态");
+            }
+        });
     }
 
     private void doSync() {

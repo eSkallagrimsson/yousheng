@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:app="http://schemas.android.com/apk/res-auto" xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
@@ -16,10 +16,10 @@
         <ImageView
             android:id="@+id/qBack"
             style="@style/IconBtn"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:contentDescription="返回"
-            android:tint="@color/text"
+            app:tint="@color/text"
             android:src="@drawable/ic_back"/>
 
         <TextView
@@ -36,6 +36,9 @@
             android:id="@+id/qClear"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:gravity="center"
             android:padding="8dp"
             android:text="清空"
             android:textColor="@color/accent"

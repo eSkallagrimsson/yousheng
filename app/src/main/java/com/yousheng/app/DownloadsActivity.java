@@ -78,6 +78,7 @@ public class DownloadsActivity extends AppCompatActivity {
             active.add(w);
         }
         final JSONArray saved = Store.downloads();
+        stopDownloadSkeleton();
         container.removeAllViews();
         hint.setText("下载在后台进行，退出应用后也会继续"
                 + (active.isEmpty() ? "" : " · 进行中/等待中 " + active.size() + " 个")
@@ -91,13 +92,7 @@ public class DownloadsActivity extends AppCompatActivity {
             return;
         }
         addSection("已下载歌曲（" + saved.length() + "）");
-        TextView loading = new TextView(this);
-        loading.setText("正在读取本地文件信息…");
-        loading.setTextColor(Ui.color(this, R.color.text_dim));
-        loading.setTextSize(13);
-        loading.setGravity(Gravity.CENTER);
-        loading.setPadding(0, dp(28), 0, dp(28));
-        container.addView(loading);
+        addDownloadSkeleton();
         new Thread(() -> {
             final List<LocalMedia> metas = new ArrayList<>();
             long total = 0;
@@ -115,7 +110,35 @@ public class DownloadsActivity extends AppCompatActivity {
         }).start();
     }
 
+    @Override protected void onDestroy() {
+        stopDownloadSkeleton();
+        super.onDestroy();
+    }
+
+    private android.animation.ObjectAnimator downloadSkeletonAnim;
+
+    private void addDownloadSkeleton() {
+        for (int i = 0; i < 3; i++) {
+            View row = getLayoutInflater().inflate(R.layout.item_skeleton_row, container, false);
+            container.addView(row);
+        }
+        downloadSkeletonAnim = android.animation.ObjectAnimator.ofFloat(container, "alpha", 0.45f, 1f);
+        downloadSkeletonAnim.setDuration(700);
+        downloadSkeletonAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        downloadSkeletonAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        downloadSkeletonAnim.start();
+    }
+
+    private void stopDownloadSkeleton() {
+        if (downloadSkeletonAnim != null) {
+            downloadSkeletonAnim.cancel();
+            downloadSkeletonAnim = null;
+        }
+        if (container != null) container.setAlpha(1f);
+    }
+
     private void renderUi(List<WorkInfo> active, JSONArray saved, List<LocalMedia> metas, long totalBytes) {
+        stopDownloadSkeleton();
         container.removeAllViews();
         hint.setText("下载在后台进行，退出应用后也会继续"
                 + (active.isEmpty() ? "" : " · 进行中/等待中 " + active.size() + " 个")
@@ -300,25 +323,61 @@ public class DownloadsActivity extends AppCompatActivity {
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("删除下载")
                 .setMessage("将删除《" + t.title + "》的本地文件和下载记录。")
-                .setPositiveButton("删除", (d, w) -> new Thread(() -> {
-                    boolean fileGone = false;
-                    try {
-                        if (lm != null && lm.uri != null) {
-                            fileGone = getContentResolver().delete(lm.uri, null, null) > 0;
-                        } else if (path != null && path.startsWith("/")) {
-                            File f = new File(path);
-                            fileGone = !f.exists() || f.delete();
-                        }
-                    } catch (Exception ignored) {}
-                    Store.deleteDownload(path);
-                    final boolean fg = fileGone;
-                    runOnUiThread(() -> {
-                        Toast.makeText(this, fg ? "已删除本地文件和记录" : "已移除下载记录",
-                                Toast.LENGTH_SHORT).show();
-                        render();
+                .setPositiveButton("删除", (d, w) -> {
+                    Thread job = new Thread(() -> {
+                        boolean fileGone = false;
+                        try {
+                            if (lm != null && lm.uri != null) {
+                                fileGone = getContentResolver().delete(lm.uri, null, null) > 0;
+                            } else if (path != null && path.startsWith("/")) {
+                                File f = new File(path);
+                                fileGone = !f.exists() || f.delete();
+                            }
+                        } catch (Exception ignored) {}
+                        Store.deleteDownload(path);
+                        final boolean fg = fileGone;
+                        runOnUiThread(() -> {
+                            Toast.makeText(this, fg ? "已删除本地文件和记录" : "已移除下载记录",
+                                    Toast.LENGTH_SHORT).show();
+                            render();
+                        });
                     });
-                }).start())
+                    confirmUndoDelete(job);
+                })
                 .setNegativeButton("取消", null).show();
+    }
+
+    private void confirmUndoDelete(final Thread job) {
+        final androidx.appcompat.app.AlertDialog box = new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("即将删除下载")
+                .setMessage("8 秒内可以撤销。到期后将删除本地文件和下载记录。")
+                .setNegativeButton("撤销", null)
+                .setPositiveButton("立即删除", (d, w) -> job.start())
+                .create();
+        final android.os.CountDownTimer[] timer = new android.os.CountDownTimer[1];
+        final boolean[] started = {false};
+        box.setOnShowListener(d -> {
+            timer[0] = new android.os.CountDownTimer(8000, 1000) {
+                @Override public void onTick(long millisUntilFinished) {
+                    if (isDestroyed() || isFinishing() || !box.isShowing()) {
+                        cancel();
+                        try { box.dismiss(); } catch (Exception ignored) {}
+                        return;
+                    }
+                    box.setMessage("将在 " + Math.max(1, (millisUntilFinished + 999) / 1000)
+                            + " 秒后删除本地文件和下载记录。");
+                }
+                @Override public void onFinish() {
+                    if (isDestroyed() || isFinishing() || !box.isShowing()) return;
+                    if (!started[0]) { started[0] = true; job.start(); }
+                    try { box.dismiss(); } catch (Exception ignored) {}
+                }
+            }.start();
+        });
+        box.setOnDismissListener(d -> {
+            if (timer[0] != null) timer[0].cancel();
+        });
+        box.show();
     }
 
     private void addSection(String text) {
@@ -391,7 +450,7 @@ public class DownloadsActivity extends AppCompatActivity {
         tv.setTextColor(Ui.color(this, R.color.accent));
         tv.setTextSize(13);
         tv.setPadding(dp(12), dp(8), dp(4), dp(8));
-        tv.setBackgroundResource(android.R.drawable.list_selector_background);
+        tv.setBackgroundResource(R.drawable.bg_chip);
         return tv;
     }
 

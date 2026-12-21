@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:app="http://schemas.android.com/apk/res-auto" xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/bg_app"
@@ -18,7 +18,7 @@
             style="@style/IconBtn"
             android:layout_width="40dp"
             android:layout_height="40dp"
-            android:tint="@color/text"
+            app:tint="@color/text"
             android:src="@drawable/ic_back"
             android:contentDescription="返回"/>
 
@@ -61,6 +61,14 @@
                     android:textSize="15sp"
                     android:textStyle="bold"/>
 
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="账号状态仅保存在本机，写回云端需要手动确认"
+                    android:textColor="@color/text_dim"
+                    android:textSize="11sp"/>
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -75,7 +83,7 @@
                         android:background="@drawable/bg_avatar"
                         android:gravity="center"
                         android:text="网"
-                        android:textColor="#FFFFFFFF"
+                        android:textColor="@color/accent_on"
                         android:textSize="15sp"
                         android:textStyle="bold"/>
 
@@ -87,7 +95,7 @@
                         android:background="@drawable/bg_avatar"
                         android:gravity="center"
                         android:text="哔"
-                        android:textColor="#FFFFFFFF"
+                        android:textColor="@color/accent_on"
                         android:textSize="15sp"
                         android:textStyle="bold"/>
 
@@ -129,7 +137,7 @@
                     android:lineSpacingExtra="2dp"
                     android:text="最近同步日志会显示在这里"
                     android:textColor="@color/text_dim"
-                    android:textSize="10.5sp"/>
+                    android:textSize="11sp"/>
             </LinearLayout>
 
             <LinearLayout
@@ -223,6 +231,88 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"/>
                 </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/line"/>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="酷狗音乐"
+                            android:textColor="@color/text"
+                            android:textSize="14sp"/>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="账号歌单 / 可公开读取的曲目"
+                            android:textColor="@color/text_dim"
+                            android:textSize="11sp"/>
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/scKugou"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"/>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/line"/>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="酷我音乐"
+                            android:textColor="@color/text"
+                            android:textSize="14sp"/>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="账号歌单 / 我喜欢的音乐"
+                            android:textColor="@color/text_dim"
+                            android:textSize="11sp"/>
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/scKuwo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"/>
+                </LinearLayout>
             </LinearLayout>
 
             <TextView
@@ -250,7 +340,7 @@
                     android:gravity="center"
                     android:padding="13dp"
                     android:text="立即同步"
-                    android:textColor="#FFFFFFFF"
+                    android:textColor="@color/accent_on"
                     android:textSize="14sp"
                     android:textStyle="bold"/>
 

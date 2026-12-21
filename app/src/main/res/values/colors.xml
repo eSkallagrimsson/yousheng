@@ -17,4 +17,9 @@
     <color name="text_primary">#1A1A1C</color>
     <color name="text_secondary">#5C5C64</color>
     <color name="text_tertiary">#8E8E93</color>
+    <color name="accent_soft">#1F2FD3C6</color>
+    <color name="accent_on">#FF063133</color>
+    <color name="danger">#FFD95353</color>
+    <color name="danger_soft">#24D95353</color>
+    <color name="handle">#806E6E76</color>
 </resources>

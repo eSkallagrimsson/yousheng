@@ -1,28 +1,72 @@
 plugins { id 'com.android.application' }
 
-def vcode = project.hasProperty('youshengVersionCode') ? project.property('youshengVersionCode').toString().toInteger() : 3
-def vname = project.hasProperty('youshengVersionName') ? project.property('youshengVersionName').toString() : '1.1.1'
+def vcode = project.hasProperty('youshengVersionCode') ? project.property('youshengVersionCode').toString().toInteger() : 4
+def vname = project.hasProperty('youshengVersionName') ? project.property('youshengVersionName').toString() : '1.1.2'
+def sigPropsPath = (project.findProperty('youshengSigningProperties')
+        ?: System.getenv('YOUSHENG_SIGNING_PROPERTIES')
+        ?: "${System.getProperty('user.home')}/.yousheng/release-signing.properties").toString()
+def sigFile = file(sigPropsPath)
+def sigProps = new Properties()
+if (sigFile.exists()) sigFile.withInputStream { sigProps.load(it) }
+def releaseStore = sigProps.getProperty('storeFile') ? file(sigProps.getProperty('storeFile')) : null
 
 android {
     namespace 'com.yousheng.app'
     compileSdk 34
     buildFeatures { buildConfig true }
     defaultConfig {
-        applicationId "com.yousheng.app"
+        applicationId project.hasProperty('trial') ? "com.yousheng.app.trial" : "com.yousheng.app"
         minSdk 24
         targetSdk 34
         versionCode vcode
         versionName vname
+        if (project.hasProperty('trial')) versionNameSuffix '-test'
         def updateUrl = (project.findProperty('youshengUpdateUrl') ?: '').toString()
         buildConfigField "String", "UPDATE_MANIFEST_URL", "\"${updateUrl.replace('\\', '\\\\').replace('\"', '\\\"')}\""
     }
-    buildTypes { release { minifyEnabled false } }
+    signingConfigs {
+        release {
+            if (sigFile.exists() && releaseStore != null && releaseStore.exists()) {
+                storeFile releaseStore
+                storePassword sigProps.getProperty('storePassword')
+                keyAlias sigProps.getProperty('keyAlias')
+                keyPassword sigProps.getProperty('keyPassword')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (sigFile.exists() && releaseStore != null && releaseStore.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
     testOptions { unitTests.returnDefaultValues = true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+gradle.taskGraph.whenReady { graph ->
+    def needsReleaseSigning = graph.allTasks.any {
+        it.project.path == ':app' && (it.name == 'assembleRelease' || it.name == 'bundleRelease'
+                || it.name == 'packageRelease' || it.name == 'packageReleaseBundle')
+    }
+    if (needsReleaseSigning) {
+        if (!sigFile.exists()) {
+            throw new GradleException("Release signing properties not found: " + sigPropsPath)
+        }
+        if (releaseStore == null || !releaseStore.exists()) {
+            throw new GradleException("Release keystore not found: " + sigProps.getProperty('storeFile'))
+        }
+        if (!sigProps.containsKey('storePassword') || !sigProps.containsKey('keyAlias')
+                || !sigProps.containsKey('keyPassword')) {
+            throw new GradleException("Release signing properties are incomplete: " + sigPropsPath)
+        }
+    }
+}
+
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
@@ -33,4 +77,5 @@ dependencies {
     implementation 'androidx.media:media:1.6.0'
     implementation 'androidx.work:work-runtime:2.9.0'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
 }

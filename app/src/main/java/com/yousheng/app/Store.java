@@ -16,13 +16,16 @@ import java.util.List;
 public class Store {
     private static SharedPreferences sp;
     private static LibraryDb db;
+    private static Context appContext;
 
     public static synchronized void init(Context c) {
         if (sp == null) {
             Context app = c.getApplicationContext();
+            appContext = app;
             sp = app.getSharedPreferences("yousheng", Context.MODE_PRIVATE);
             db = new LibraryDb(app);
             migrateOldPreferences();
+            migrateCredentialStorage();
             normalizeLegacy();
         }
     }
@@ -42,6 +45,16 @@ public class Store {
     }
 
     // ------------------------------------------------------------ 迁移
+    private static void migrateCredentialStorage() {
+        try {
+            String raw = sp.getString("cookies", null);
+            if (raw == null || raw.isEmpty() || SecureStore.isEncrypted(raw)) return;
+            new JSONObject(raw);
+            String enc = SecureStore.encrypt(appContext, raw);
+            if (enc != null) sp.edit().putString("cookies", enc).apply();
+        } catch (Exception ignored) {}
+    }
+
     private static void migrateOldPreferences() {
         try {
             if (sp.getBoolean("library_db_migrated_v1", false)) return;
@@ -289,8 +302,69 @@ public class Store {
     }
 
     public static synchronized void setSyncNickname(String platform, String nickname) {
-        if (nickname == null || nickname.trim().isEmpty()) return;
+        if (sp == null || platform == null) return;
+        if (nickname == null || nickname.trim().isEmpty()) {
+            sp.edit().remove("sync_nickname_" + platform).apply();
+            return;
+        }
         sp.edit().putString("sync_nickname_" + platform, nickname.trim()).apply();
+    }
+
+    /** 清除某个平台账号相关的本地同步状态；本地歌单与收藏数据保留。 */
+    public static synchronized void clearSyncPlatformState(String platform) {
+        if (sp == null || platform == null) return;
+        SharedPreferences.Editor ed = sp.edit();
+        ed.remove("sync_nickname_" + platform);
+        ed.remove("sync_mark_" + platform);
+        String prefix = "sync_mark_" + platform + "_";
+        for (String key : sp.getAll().keySet()) {
+            if (key.startsWith(prefix)) ed.remove(key);
+        }
+        ed.apply();
+    }
+
+    public static synchronized void clearLastSyncMeta() {
+        if (sp == null) return;
+        sp.edit().remove("last_sync_report").remove("last_sync_ms").remove("sync_log").apply();
+    }
+
+    /**
+     * 记录平台账号标识。检测到账号切换时，解除该平台旧账号的歌单远端映射，
+     * 保留本地歌单内容；同一账号重新登录不会解除映射。
+     */
+    public static synchronized boolean rememberSyncAccount(String platform, String accountId) {
+        if (sp == null || platform == null || accountId == null || accountId.trim().isEmpty()) return false;
+        String id = accountId.trim();
+        String old = sp.getString("sync_account_" + platform, "");
+        boolean changed = !old.isEmpty() && !old.equals(id);
+        SharedPreferences.Editor ed = sp.edit();
+        if (changed) {
+            java.util.Map<String, ?> all = sp.getAll();
+            for (String key : all.keySet()) {
+                if (key.startsWith("pl_remote_id_" + platform + ":")) {
+                    Object value = all.get(key);
+                    ed.remove(key);
+                    if (value instanceof Number) ed.remove("pl_origin_" + ((Number) value).longValue());
+                }
+            }
+        }
+        ed.putString("sync_account_" + platform, id).apply();
+        return changed;
+    }
+
+    /** 退出全部账号时清理账号级同步状态，不删除本地收藏、历史、歌单与下载。 */
+    public static synchronized void clearAllSyncState() {
+        if (sp == null) return;
+        SharedPreferences.Editor ed = sp.edit();
+        for (String key : sp.getAll().keySet()) {
+            if (key.startsWith("sync_nickname_") || key.startsWith("sync_mark_")) {
+                ed.remove(key);
+            }
+        }
+        ed.remove("last_sync_report");
+        ed.remove("last_sync_ms");
+        ed.remove("sync_log");
+        ed.apply();
     }
 
     public static synchronized void clearSyncLog() {
@@ -405,12 +479,23 @@ public class Store {
 
     // ------------------------------------------------------------ 设置
     public static synchronized JSONObject cookies() {
-        try { return new JSONObject(sp.getString("cookies", "{}")); }
-        catch (Exception e) { return new JSONObject(); }
+        try {
+            if (sp == null || appContext == null) return new JSONObject();
+            String plain = SecureStore.decrypt(appContext, sp.getString("cookies", "{}"));
+            return new JSONObject(plain == null ? "{}" : plain);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
     }
 
     public static synchronized void setCookies(JSONObject o) {
-        sp.edit().putString("cookies", o.toString()).apply();
+        if (sp == null || o == null) return;
+        String enc = appContext == null ? null : SecureStore.encrypt(appContext, o.toString());
+        if (enc != null) {
+            sp.edit().putString("cookies", enc).apply();
+        } else if (appContext != null) {
+            Diagnostics.log(appContext, "security", "凭证加密失败，本次未写入本机");
+        }
         Sources.COOKIES.clear();
         java.util.Iterator<String> it = o.keys();
         while (it.hasNext()) {

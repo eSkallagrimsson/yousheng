@@ -291,7 +291,7 @@ public class Sources {
             t.album = clean(it.optString("ALBUM"));
             t.duration = parseInt(it.optString("DURATION"));
             t.extra.put("rid", rid);
-            if (!rid.isEmpty() && !t.title.isEmpty()) out.add(t);
+            if (!rid.isEmpty() && !t.title.isEmpty()) { Entitlement.apply(t, it); out.add(t); }
         }
         return out;
     }
@@ -354,6 +354,7 @@ public class Sources {
             t.duration = parseBiliDur(it.opt("duration"));
             t.cover = it.optString("pic");
             t.extra.put("bvid", bv);
+            Entitlement.apply(t, it);
             out.add(t);
         }
         return out;
@@ -498,6 +499,7 @@ public class Sources {
             int dur = it.optInt("dt", it.optInt("duration", 0));
             t.duration = dur > 1000 ? dur / 1000 : dur;
             t.extra.put("sid", t.id);
+            Entitlement.apply(t, it);
             out.add(t);
         }
         return out;
@@ -618,6 +620,7 @@ public class Sources {
             }
             t.duration = it.optInt("interval");
             t.extra.put("mid", mid);
+            Entitlement.apply(t, it);
             out.add(t);
         }
         return out;
@@ -688,6 +691,7 @@ public class Sources {
             t.album = clean(it.optString("album_name"));
             t.duration = it.optInt("duration");
             t.extra.put("hash", hash);
+            Entitlement.apply(t, it);
             out.add(t);
         }
         return out;
@@ -941,14 +945,14 @@ public class Sources {
             if (looksComplete(relay, t.duration)) return relay;
         } catch (Exception ignored) {}
 
-        // 回退：拿 B 站 / Audius 找同一首
+        // 回退：拿 B 站 / Audius 找同一首。必须校验标题/歌手/时长，避免“条上是 A，实际放成 B”。
         String query = (t.title + " " + t.artist).trim();
         for (String key : new String[]{"bilibili", "audius"}) {
             try {
                 List<Track> cands = search(key, query, 1);
                 List<Track> top = new ArrayList<>();
                 for (Track c : cands) {
-                    if (c.duration > 1800) continue;
+                    if (c.duration > 1800 || !compatibleTrack(t, c)) continue;
                     top.add(c);
                     if (top.size() >= 5) break;
                 }
@@ -959,6 +963,30 @@ public class Sources {
             } catch (Exception ignored) {}
         }
         return null;
+    }
+
+    private static String normText(String s) {
+        if (s == null) return "";
+        String out = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC)
+                .toLowerCase(java.util.Locale.ROOT);
+        return out.replaceAll("[\\p{Punct}\\s·・、，。！？【】（）《》「」『』\\-–—|｜~～]+", "");
+    }
+
+    static boolean compatibleTrack(Track a, Track b) {
+        if (a == null || b == null) return false;
+        String at = normText(a.title), bt = normText(b.title);
+        if (at.isEmpty() || bt.isEmpty()) return false;
+        if (!(bt.contains(at) || at.contains(bt))) return false;
+        String aa = normText(a.artist), ba = normText(b.artist);
+        boolean unknownArtist = aa.isEmpty() || aa.equals("未知") || aa.equals("unknown");
+        if (!unknownArtist && !ba.isEmpty()) {
+            if (!(ba.contains(aa) || bt.contains(aa))) return false;
+        }
+        if (a.duration > 0 && b.duration > 0) {
+            long diff = Math.abs((long) a.duration - b.duration);
+            if (diff > Math.max(120, a.duration / 3)) return false;
+        }
+        return true;
     }
 
     public static Stream resolveAndGetHit(Track t) {
@@ -1023,7 +1051,7 @@ public class Sources {
                 if (line == null || line.trim().isEmpty()) continue;
                 double sec = it.optDouble("time", 0);
                 int ms = (int) Math.round(sec * 1000);
-                sb.append(String.format("[%02d:%02d.%02d]", ms / 60000, (ms / 1000) % 60, (ms % 1000) / 10));
+                sb.append(String.format(java.util.Locale.US, "[%02d:%02d.%02d]", ms / 60000, (ms / 1000) % 60, (ms % 1000) / 10));
                 sb.append(line).append("\n");
             }
             return sb.toString();
@@ -1090,9 +1118,13 @@ public class Sources {
 
     /** 按关键词找网易云公开歌单，给发现页“唱片架”卡片提供真实歌单内容。 */
     public static PlaylistInfo searchPlaylist(String keyword) {
+        return searchPlaylist(keyword, 0);
+    }
+
+    public static PlaylistInfo searchPlaylist(String keyword, int offset) {
         try {
             String url = "https://music.163.com/api/search/get?type=1000&s=" + q(keyword)
-                    + "&limit=1&offset=0";
+                    + "&limit=1&offset=" + Math.max(0, offset);
             JSONObject o = Http.getJson(url, hdr("netease", "https://music.163.com/"));
             JSONObject result = o.optJSONObject("result");
             JSONArray arr = result == null ? null : result.optJSONArray("playlists");
@@ -1212,6 +1244,7 @@ public class Sources {
         int dur = s.optInt("dt", s.optInt("duration", 0));
         t.duration = dur > 1000 ? dur / 1000 : dur;
         try { t.extra.put("sid", t.id); } catch (Exception ignored) {}
+        Entitlement.apply(t, s);
         return t;
     }
 

@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -42,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 /** 后台播放服务：Media3 ExoPlayer + MediaStyle 通知 + MediaSession */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public class MusicService extends Service {
 
     public interface Listener {
@@ -95,7 +97,8 @@ public class MusicService extends Service {
     private int index = -1;
     private boolean prepared = false;
     private boolean wantPlay = false;
-    private Listener listener;
+    private final java.util.List<Listener> listeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     public class LocalBinder extends Binder {
@@ -135,7 +138,7 @@ public class MusicService extends Service {
             }
             wantPlay = false;
             notifyState();
-            startForeground(NOTIF_ID, buildNotification());
+            safeStartForeground();
         }
     };
 
@@ -185,7 +188,7 @@ public class MusicService extends Service {
                     try { player.pause(); } catch (Exception ignored) {}
                     wantPlay = false;
                     notifyState();
-                    startForeground(NOTIF_ID, buildNotification());
+                    safeStartForeground();
                 }
             }
         }
@@ -301,7 +304,7 @@ public class MusicService extends Service {
                     }
                     pendingSeek = 0;
                     notifyState();
-                    try { startForeground(NOTIF_ID, buildNotification()); } catch (Exception ignored) {}
+                    try { safeStartForeground(); } catch (Exception ignored) {}
                     listenerChanged();
                 } else if (st == Player.STATE_ENDED) {
                     buffering = false;
@@ -313,7 +316,7 @@ public class MusicService extends Service {
             }
             @Override public void onIsPlayingChanged(boolean isPlaying) {
                 notifyState();
-                try { startForeground(NOTIF_ID, buildNotification()); } catch (Exception ignored) {}
+                try { safeStartForeground(); } catch (Exception ignored) {}
             }
             @Override public void onPlayerError(PlaybackException error) {
                 prepared = false;
@@ -354,7 +357,7 @@ public class MusicService extends Service {
             notifyState();
             return START_NOT_STICKY;
         }
-        startForeground(NOTIF_ID, buildNotification());
+        safeStartForeground();
         return START_STICKY;
     }
 
@@ -386,10 +389,28 @@ public class MusicService extends Service {
         return (d == C.TIME_UNSET || d < 0) ? 0 : (int) d;
     }
     public Track current() { return index >= 0 && index < queue.size() ? queue.get(index) : null; }
-    public void setListener(Listener l) { listener = l; }
+    public void addListener(Listener l) {
+        if (l != null && !listeners.contains(l)) listeners.add(l);
+    }
 
-    private void listenerChanged() { if (listener != null) listener.onTrackChanged(current()); }
-    private void notifyState() { if (listener != null) listener.onStateChanged(); }
+    public void removeListener(Listener l) {
+        if (l != null) listeners.remove(l);
+    }
+
+    private void listenerChanged() {
+        if (listeners.isEmpty()) return;
+        final Track t = current();
+        for (Listener l : listeners) {
+            try { l.onTrackChanged(t); } catch (Exception ignored) {}
+        }
+    }
+
+    private void notifyState() {
+        if (listeners.isEmpty()) return;
+        for (Listener l : listeners) {
+            try { l.onStateChanged(); } catch (Exception ignored) {}
+        }
+    }
 
     public void setQueue(List<Track> tracks, int startIndex) {
         fmMode = false;
@@ -574,7 +595,7 @@ public class MusicService extends Service {
             player.play();
         }
         notifyState();
-        startForeground(NOTIF_ID, buildNotification());
+        safeStartForeground();
     }
 
     public void next() {
@@ -613,12 +634,12 @@ public class MusicService extends Service {
             Diagnostics.log(this, "play",
                     (t == null ? "未知曲目" : (t.source + ":" + t.title)) + " - " + lastError);
         } catch (Exception ignored) {}
-        if (listener != null) {
-            try { listener.onPlaybackError(t, lastError); } catch (Exception ignored) {}
+        for (Listener l : listeners) {
+            try { l.onPlaybackError(t, lastError); } catch (Exception ignored) {}
         }
         notifyState();
         if (instance != null) {
-            try { startForeground(NOTIF_ID, buildNotification()); } catch (Exception ignored) {}
+            try { safeStartForeground(); } catch (Exception ignored) {}
         }
     }
 
@@ -629,7 +650,7 @@ public class MusicService extends Service {
         retryAttemptKey = "";
         if (player != null && current() != null) {
             playCurrent();
-            try { startForeground(NOTIF_ID, buildNotification()); } catch (Exception ignored) {}
+            try { safeStartForeground(); } catch (Exception ignored) {}
         }
     }
 
@@ -862,10 +883,26 @@ public class MusicService extends Service {
     }
 
     // ------------------------------------------------------------ 通知
+    private void safeStartForeground() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, buildNotification(),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIF_ID, buildNotification());
+            }
+        } catch (Exception e) {
+            Diagnostics.log(this, "player", "前台播放通知启动失败：" + e.getClass().getSimpleName());
+        }
+    }
+
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "播放",
                     NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            ch.setSound(null, null);
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) nm.createNotificationChannel(ch);
         }
@@ -887,8 +924,7 @@ public class MusicService extends Service {
                 new Intent(this, MusicService.class).setAction(ACTION_NEXT), flags);
         PendingIntent retryPi = PendingIntent.getService(this, 4,
                 new Intent(this, MusicService.class).setAction(ACTION_RETRY), flags);
-        int playIcon = isPlaying() ? android.R.drawable.ic_media_pause
-                : android.R.drawable.ic_media_play;
+        int playIcon = isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play;
         boolean failed = t != null && !lastError.isEmpty() && lastErrorKey.equals(t.key());
 
         ensureCover(t);
@@ -915,14 +951,14 @@ public class MusicService extends Service {
         NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL)
                 .setContentTitle(title)
                 .setContentText(contentText)
-                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setSmallIcon(R.drawable.ic_note)
                 .setContentIntent(pi)
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)
-                .addAction(android.R.drawable.ic_media_previous, "上一首", prevPi)
+                .addAction(R.drawable.ic_prev, "上一首", prevPi)
                 .addAction(playIcon, "播放/暂停", togglePi)
-                .addAction(android.R.drawable.ic_media_next, "下一首", nextPi);
-        if (failed) b.addAction(android.R.drawable.ic_media_play, "重试", retryPi);
+                .addAction(R.drawable.ic_next, "下一首", nextPi);
+        if (failed) b.addAction(R.drawable.ic_play, "重试", retryPi);
         if (coverBmp != null) b.setLargeIcon(coverBmp);
         if (session != null) {
             b.setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
@@ -962,7 +998,7 @@ public class MusicService extends Service {
                 if (key.equals(coverFor)) {
                     coverBmp = fb;
                     if (instance != null) {
-                        try { instance.startForeground(NOTIF_ID, instance.buildNotification()); } catch (Exception ignored) {}
+                        try { instance.safeStartForeground(); } catch (Exception ignored) {}
                     }
                 }
             });

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 间距 -->
+    <dimen name="space_xs">4dp</dimen>
+    <dimen name="space_sm">8dp</dimen>
+    <dimen name="space_md">12dp</dimen>
+    <dimen name="space_lg">16dp</dimen>
+    <dimen name="space_xl">24dp</dimen>
+
+    <!-- 圆角 -->
+    <dimen name="radius_sm">10dp</dimen>
+    <dimen name="radius_md">14dp</dimen>
+    <dimen name="radius_card">16dp</dimen>
+    <dimen name="radius_sheet">20dp</dimen>
+    <dimen name="radius_chip">16dp</dimen>
+
+    <!-- 文字 -->
+    <dimen name="text_micro">11sp</dimen>
+    <dimen name="text_caption">12sp</dimen>
+    <dimen name="text_body">14sp</dimen>
+    <dimen name="text_title">17sp</dimen>
+    <dimen name="text_display">22sp</dimen>
+
+    <!-- 控件 -->
+    <dimen name="button_height">48dp</dimen>
+    <dimen name="icon_button">40dp</dimen>
+    <dimen name="mini_player_button">48dp</dimen>
+</resources>

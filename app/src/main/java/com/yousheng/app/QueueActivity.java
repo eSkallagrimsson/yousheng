@@ -34,7 +34,7 @@ public class QueueActivity extends AppCompatActivity implements MusicService.Lis
     private final ServiceConnection conn = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName n, IBinder b) {
             service = ((MusicService.LocalBinder) b).getService();
-            service.setListener(QueueActivity.this);
+            service.addListener(QueueActivity.this);
             bound = true;
             refresh();
         }
@@ -52,7 +52,18 @@ public class QueueActivity extends AppCompatActivity implements MusicService.Lis
         findViewById(R.id.qClear).setOnClickListener(v -> {
             if (service == null) return;
             new AlertDialog.Builder(this).setTitle("清空播放队列？")
-                    .setPositiveButton("清空", (d, w) -> { service.clearQueue(); refresh(); })
+                    .setPositiveButton("清空", (d, w) -> {
+                        final MusicService svc = service;
+                        if (svc == null) return;
+                        final List<Track> backup = new ArrayList<>(svc.getQueue());
+                        final int backupIndex = svc.getIndex();
+                        svc.clearQueue();
+                        refresh();
+                        UndoBar.show(this, "已清空播放队列", () -> {
+                            svc.setQueue(backup, backupIndex);
+                            if (service == svc) refresh();
+                        });
+                    })
                     .setNegativeButton("取消", null).show();
         });
 
@@ -74,8 +85,17 @@ public class QueueActivity extends AppCompatActivity implements MusicService.Lis
             @Override public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int dir) {
                 int pos = vh.getAdapterPosition();
                 if (pos < 0 || service == null) return;
-                service.removeFromQueue(pos);
-                adapter.notifyItemRemoved(pos);
+                final MusicService svc = service;
+                final List<Track> backup = new ArrayList<>(svc.getQueue());
+                if (pos >= backup.size()) return;
+                final int backupIndex = svc.getIndex();
+                final String title = backup.get(pos).title;
+                svc.removeFromQueue(pos);
+                refresh();
+                UndoBar.show(QueueActivity.this, "已移出：" + title, () -> {
+                    svc.setQueue(backup, backupIndex);
+                    if (service == svc) refresh();
+                });
             }
         });
         helper.attachToRecyclerView(list);
@@ -100,6 +120,7 @@ public class QueueActivity extends AppCompatActivity implements MusicService.Lis
     @Override public void onStateChanged() { runOnUiThread(this::refresh); }
 
     @Override protected void onDestroy() {
+        if (service != null) service.removeListener(this);
         if (bound) { try { unbindService(conn); } catch (Exception ignored) {} bound = false; }
         super.onDestroy();
     }

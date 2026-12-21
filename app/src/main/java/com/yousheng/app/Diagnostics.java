@@ -35,11 +35,20 @@ public final class Diagnostics {
             JSONObject o = new JSONObject();
             o.put("time", new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date()));
             o.put("cat", category == null ? "" : category);
-            o.put("msg", message == null ? "" : message);
+            o.put("msg", scrub(message));
             arr.put(o);
             while (arr.length() > MAX) arr.remove(0);
             sp.edit().putString(KEY, arr.toString()).apply();
         } catch (Exception ignored) {}
+    }
+
+    private static String scrub(String message) {
+        if (message == null) return "";
+        String out = message;
+        out = out.replaceAll("(?i)(cookie|set-cookie)\\s*[:=]\\s*[^\\s,;]+", "$1=***");
+        out = out.replaceAll("(?i)(token|authorization|sessdata|bili_jct|__csrf)\\s*[:=]\\s*[^\\s,;]+", "$1=***");
+        out = out.replaceAll("https?://[^\\s?]+\\?[^\\s]+", "https://***");
+        return out;
     }
 
     /** 崩溃处理里同步追加堆栈到文件，避免异步写丢失。 */
@@ -70,7 +79,7 @@ public final class Diagnostics {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
                 sb.append(o.optString("time")).append(" [").append(o.optString("cat"))
-                        .append("] ").append(o.optString("msg")).append("\n");
+                        .append("] ").append(scrub(o.optString("msg"))).append("\n");
             }
         } catch (Exception ignored) {}
         try {

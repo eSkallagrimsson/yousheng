@@ -207,8 +207,13 @@ public class PlaylistActivity extends AppCompatActivity {
                 tracks.addAll(fresh);
                 trackAdapter.setData(tracks);
                 boolean isEmpty = tracks.isEmpty();
-                empty.setText("这个歌单还没有歌曲");
-                empty.setOnClickListener(null);
+                empty.setText("这个歌单还没有歌曲\n点此去发现歌曲");
+                empty.setOnClickListener(v -> {
+                    Intent i = new Intent(this, MainActivity.class);
+                    i.putExtra("open_page", "discover");
+                    i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(i);
+                });
                 empty.setVisibility(isEmpty ? View.VISIBLE : View.GONE);
                 recycler.setVisibility(isEmpty ? View.GONE : View.VISIBLE);
             });
@@ -229,7 +234,10 @@ public class PlaylistActivity extends AppCompatActivity {
     }
 
     private void showTrackMenu(Track t) {
-        OptionSheet.show(this, t.title, Arrays.asList("下一首播放", "从歌单中移除"), -1, which -> {
+        List<OptionSheet.Item> items = new ArrayList<>();
+        items.add(new OptionSheet.Item("下一首播放", "插入到当前歌曲之后", R.drawable.ic_play));
+        items.add(new OptionSheet.Item("从歌单中移除", "仅影响这个歌单，可撤销", R.drawable.ic_playlist, true));
+        OptionSheet.showRich(this, t.title, t.artist, items, -1, which -> {
             if (which == 0) {
                 if (service == null) {
                     Toast.makeText(this, "播放服务尚未就绪", Toast.LENGTH_SHORT).show();
@@ -250,15 +258,20 @@ public class PlaylistActivity extends AppCompatActivity {
 
     private void showPlaylistMenu() {
         final String rk = Store.remoteKeyForPlaylist(playlistId);
-        List<String> items = new ArrayList<>(Arrays.asList(
-                "添加歌曲…", "随机播放全部", "批量移除…",
-                reorderMode ? "完成顺序调整" : "调整顺序",
-                "重命名歌单"));
-        if (rk.startsWith("netease:") || rk.startsWith("bilibili:")) items.add("同步修改到云端…");
-        items.add("删除歌单");
-        OptionSheet.show(this, playlistName, items, -1, which -> {
+        List<OptionSheet.Item> items = new ArrayList<>();
+        items.add(new OptionSheet.Item("添加歌曲…", "搜索并多选添加到这个歌单", R.drawable.ic_search));
+        items.add(new OptionSheet.Item("随机播放全部", "打乱顺序播放当前歌单", R.drawable.ic_shuffle));
+        items.add(new OptionSheet.Item("批量移除…", "多选歌曲一次移除", R.drawable.ic_playlist));
+        items.add(new OptionSheet.Item(reorderMode ? "完成顺序调整" : "调整顺序",
+                "长按拖动歌曲保存新顺序", R.drawable.ic_playlist));
+        items.add(new OptionSheet.Item("重命名歌单", "只修改本地显示名称", R.drawable.ic_settings));
+        if (rk.startsWith("netease:") || rk.startsWith("bilibili:")) {
+            items.add(new OptionSheet.Item("同步修改到云端…", "手动写回云端，排序仅本地", R.drawable.ic_update));
+        }
+        items.add(new OptionSheet.Item("删除歌单", "本机歌单与云端账号不受影响", R.drawable.ic_playlist, true));
+        OptionSheet.showRich(this, playlistName, null, items, -1, which -> {
             if (which < 0 || which >= items.size()) return;
-            String cmd = items.get(which);
+            String cmd = items.get(which).title;
             if (cmd.startsWith("添加歌曲")) promptAddTracks();
             else if (cmd.startsWith("随机播放")) playRandomAll();
             else if (cmd.startsWith("批量移除")) promptBatchRemove();
@@ -315,29 +328,24 @@ public class PlaylistActivity extends AppCompatActivity {
         final String[] labels = new String[tracks.size()];
         for (int i = 0; i < tracks.size(); i++) labels[i] = tracks.get(i).title;
         final boolean[] checked = new boolean[tracks.size()];
-        new AlertDialog.Builder(this)
-                .setTitle("批量移除歌曲")
-                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton("移除", (d, w) -> {
-                    List<Track> copy = new ArrayList<>(tracks);
-                    final List<Track> removedTracks = new ArrayList<>();
-                    for (int i = 0; i < copy.size(); i++) {
-                        if (checked[i]) {
-                            Store.removeFromPlaylist(playlistId, copy.get(i).key());
-                            removedTracks.add(copy.get(i));
-                        }
-                    }
-                    Toast.makeText(this, "已移除 " + removedTracks.size() + " 首", Toast.LENGTH_SHORT).show();
-                    reloadDetail();
-                    if (!removedTracks.isEmpty()) {
-                        final int pid = playlistId;
-                        UndoBar.show(this, "已移除 " + removedTracks.size() + " 首", () -> {
-                            for (Track tt : removedTracks) Store.addToPlaylist(pid, tt);
-                            reloadDetail();
-                        });
-                    }
-                })
-                .setNegativeButton("取消", null).show();
+        OptionSheet.showMulti(this, "批量移除歌曲", labels, checked, arr -> {
+            List<Track> copy = new ArrayList<>(tracks);
+            final List<Track> removedTracks = new ArrayList<>();
+            for (int i = 0; i < copy.size(); i++) {
+                if (arr[i]) {
+                    Store.removeFromPlaylist(playlistId, copy.get(i).key());
+                    removedTracks.add(copy.get(i));
+                }
+            }
+            if (removedTracks.isEmpty()) return;
+            Toast.makeText(this, "已移除 " + removedTracks.size() + " 首", Toast.LENGTH_SHORT).show();
+            reloadDetail();
+            final int pid = playlistId;
+            UndoBar.show(this, "已移除 " + removedTracks.size() + " 首", () -> {
+                for (Track tt : removedTracks) Store.addToPlaylist(pid, tt);
+                reloadDetail();
+            });
+        });
     }
 
     private void promptAddTracks() {
@@ -371,18 +379,16 @@ public class PlaylistActivity extends AppCompatActivity {
             labels[i] = t.title + " - " + t.artist + "（" + Ui.sourceName(t.source) + "）";
         }
         final boolean[] checked = new boolean[res.size()];
-        new AlertDialog.Builder(this).setTitle("选择要添加的歌曲")
-                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton("添加", (d, w) -> {
-                    int added = 0;
-                    for (int i = 0; i < res.size(); i++) {
-                        if (checked[i] && Store.addToPlaylist(playlistId, res.get(i))) added++;
-                    }
-                    hint.setText("已添加 " + added + " 首，长按歌曲可移除");
-                    Toast.makeText(this, "已添加 " + added + " 首", Toast.LENGTH_SHORT).show();
-                    reloadDetail();
-                })
-                .setNegativeButton("取消", null).show();
+        OptionSheet.showMulti(this, "选择要添加的歌曲", labels, checked, arr -> {
+            int added = 0;
+            for (int i = 0; i < res.size(); i++) {
+                if (arr[i] && Store.addToPlaylist(playlistId, res.get(i))) added++;
+            }
+            if (added == 0) return;
+            hint.setText("已添加 " + added + " 首，长按歌曲可移除");
+            Toast.makeText(this, "已添加 " + added + " 首", Toast.LENGTH_SHORT).show();
+            reloadDetail();
+        });
     }
 
     private void playRandomAll() {
@@ -433,9 +439,17 @@ public class PlaylistActivity extends AppCompatActivity {
         new AlertDialog.Builder(this).setTitle("删除歌单？")
                 .setMessage("将删除「" + playlistName + "」，收藏和下载记录不受影响。")
                 .setPositiveButton("删除", (d, w) -> {
+                    final String removedName = playlistName;
+                    final List<Track> backup = new ArrayList<>(tracks);
                     Store.deletePlaylist(playlistId);
-                    Toast.makeText(this, "已删除歌单", Toast.LENGTH_SHORT).show();
                     showListMode();
+                    UndoBar.show(this, "已删除歌单「" + removedName + "」", () -> {
+                        int restored = Store.createPlaylist(removedName);
+                        if (restored >= 0) {
+                            for (Track t : backup) Store.addToPlaylist(restored, t);
+                        }
+                        showListMode();
+                    });
                 })
                 .setNegativeButton("取消", null).show();
     }

@@ -2,27 +2,41 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
     android:background="@drawable/bg_sheet"
-    android:paddingBottom="10dp">
+    android:orientation="vertical"
+    android:paddingBottom="12dp">
 
     <View
-        android:layout_width="36dp"
+        android:layout_width="42dp"
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"
         android:layout_marginTop="10dp"
-        android:background="#33FFFFFF"/>
+        android:background="@drawable/bg_handle"/>
 
     <TextView
         android:id="@+id/sheetTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingLeft="20dp"
-        android:paddingRight="20dp"
-        android:paddingTop="12dp"
+        android:paddingStart="20dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="4dp"
+        android:textColor="@color/text"
+        android:textSize="17sp"
+        android:textStyle="bold"/>
+
+    <TextView
+        android:id="@+id/sheetSubtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:lineSpacingExtra="2dp"
+        android:paddingStart="20dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="20dp"
         android:paddingBottom="8dp"
         android:textColor="@color/text_dim"
-        android:textSize="13sp"/>
+        android:textSize="12sp"
+        android:visibility="gone"/>
 
     <ScrollView
         android:id="@+id/sheetScroll"
@@ -46,14 +60,15 @@
     <TextView
         android:id="@+id/sheetCancel"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:paddingTop="14dp"
-        android:paddingBottom="14dp"
-        android:text="取消"
-        android:textColor="@color/text_dim"
-        android:textSize="15sp"
-        android:background="?android:attr/selectableItemBackground"
+        android:layout_height="48dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_chip"
         android:clickable="true"
-        android:focusable="true"/>
+        android:focusable="true"
+        android:gravity="center"
+        android:text="取消"
+        android:textColor="@color/text"
+        android:textSize="14sp"/>
 </LinearLayout>

@@ -65,8 +65,11 @@ public class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.VH> {
         Track t = data.get(position);
         h.title.setText(t.title);
         h.artist.setText(t.artist.isEmpty() ? "未知歌手" : t.artist);
+        Entitlement.annotate(h.artist, t);
         h.dur.setText(fmt(t.duration));
-        h.itemView.setContentDescription(t.title + "，" + (t.artist.isEmpty() ? "未知歌手" : t.artist));
+        String entLabel = Entitlement.label(t);
+        h.itemView.setContentDescription(t.title + "，" + (t.artist.isEmpty() ? "未知歌手" : t.artist)
+                + (entLabel.isEmpty() ? "" : "，" + entLabel));
         boolean showSrc = Ui.showSource(h.itemView.getContext());
         if (showSrc) {
             h.source.setVisibility(View.VISIBLE);
